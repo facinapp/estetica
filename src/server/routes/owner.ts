@@ -1,11 +1,9 @@
 /**
- * Rotas do dono — painel, PIN, agendamentos, cadastros, pacotes,
- * assinaturas, produtos e caixa.
+ * Rotas da dona — painel, PIN, agendamentos, cadastros, pacotes,
+ * anamnese e caixa.
  *
  * O PIN (setup/login/status) é público por necessidade; o resto passa
  * pela guarda do index.ts e exige login (Access, PIN ou modo piloto).
- * `requireOwnerStrict` vale para /api/owner/* quando o Access está
- * configurado: só o JWT do Access entra.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
@@ -15,7 +13,7 @@ import { getSettings } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, resumoDoDia,
-  canTransition, calcularComissao, promoverListaEspera,
+  canTransition, calcularComissao,
 } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
@@ -32,7 +30,7 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
   return owner;
 }
 
-/* ---------- PIN do dono ---------- */
+/* ---------- PIN da dona ---------- */
 
 ownerRoutes.post("/api/owner/setup", async (c) => {
   const tenant = tenantId(c);
@@ -74,7 +72,7 @@ ownerRoutes.get("/api/owner/resumo", async (c) => {
   const data = c.req.query("data") ?? todayISO();
   const resumo = await resumoDoDia(tenant, data);
   const settings = await getSettings(tenant);
-  return c.json({ ...resumo, shopName: settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Estúdio Piloto" });
+  return c.json({ ...resumo, shopName: settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Estética Piloto" });
 });
 
 ownerRoutes.get("/api/owner/caixa", async (c) => {
@@ -93,24 +91,30 @@ ownerRoutes.get("/api/owner/agendamentos", async (c) => {
   const tenant = tenantId(c);
   const data = c.req.query("data");
   const status = c.req.query("status");
-  const alunoId = Number(c.req.query("aluno_id") ?? 0);
+  const clienteId = Number(c.req.query("cliente_id") ?? 0);
   let rows;
   if (data) {
     rows = await listBookingsForDate(tenant, data);
-  } else if (alunoId > 0) {
+  } else if (clienteId > 0) {
     rows = await query(
-      `SELECT b.*, c.name as aluno_name, c.phone as aluno_phone, s.name as aula_name, st.name as professor_name
-       FROM agendamentos b LEFT JOIN alunos c ON c.id = b.aluno_id
-       LEFT JOIN aulas s ON s.id = b.aula_id LEFT JOIN professores st ON st.id = b.professor_id
-       WHERE b.tenant_id = ? AND b.aluno_id = ? ORDER BY b.scheduled_date DESC, b.start_time DESC`,
-      [tenant, alunoId],
+      `SELECT b.*, c.name as cliente_name, c.phone as cliente_phone,
+              s.name as procedimento_name, st.name as profissional_name
+       FROM agendamentos b LEFT JOIN clientes c ON c.id = b.cliente_id
+       LEFT JOIN procedimentos s ON s.id = b.procedimento_id
+       LEFT JOIN profissionais st ON st.id = b.profissional_id
+       WHERE b.tenant_id = ? AND b.cliente_id = ?
+       ORDER BY b.scheduled_date DESC, b.start_time DESC`,
+      [tenant, clienteId],
     );
   } else {
     rows = await query(
-      `SELECT b.*, c.name as aluno_name, c.phone as aluno_phone, s.name as aula_name, st.name as professor_name
-       FROM agendamentos b LEFT JOIN alunos c ON c.id = b.aluno_id
-       LEFT JOIN aulas s ON s.id = b.aula_id LEFT JOIN professores st ON st.id = b.professor_id
-       WHERE b.tenant_id = ? ORDER BY b.scheduled_date DESC, b.start_time DESC LIMIT 200`,
+      `SELECT b.*, c.name as cliente_name, c.phone as cliente_phone,
+              s.name as procedimento_name, st.name as profissional_name
+       FROM agendamentos b LEFT JOIN clientes c ON c.id = b.cliente_id
+       LEFT JOIN procedimentos s ON s.id = b.procedimento_id
+       LEFT JOIN profissionais st ON st.id = b.profissional_id
+       WHERE b.tenant_id = ?
+       ORDER BY b.scheduled_date DESC, b.start_time DESC LIMIT 200`,
       [tenant],
     );
   }
@@ -136,8 +140,8 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as {
-    nome?: string; telefone?: string; email?: string; aula_id?: number;
-    professor_id?: number; data?: string; hora?: string; observacoes?: string;
+    nome?: string; telefone?: string; email?: string; procedimento_id?: number;
+    profissional_id?: number; data?: string; hora?: string; observacoes?: string;
   } | null;
   if (!body) return c.json({ error: "Dados inválidos." }, 400);
   const result = await createBooking(
@@ -146,8 +150,8 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
       nome: body.nome ?? "",
       telefone: body.telefone ?? "",
       email: body.email ?? "",
-      aulaId: Number(body.aula_id ?? 0),
-      professorId: Number(body.professor_id ?? 0),
+      procedimentoId: Number(body.procedimento_id ?? 0),
+      profissionalId: Number(body.profissional_id ?? 0),
       data: String(body.data ?? ""),
       hora: String(body.hora ?? ""),
       observacoes: body.observacoes ?? "",
@@ -158,10 +162,10 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
   );
   if (!result.ok) return c.json({ error: result.error }, 400);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estúdio Piloto";
+  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estética Piloto";
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
   if (apt) await gerarFilaParaAgendamento(tenant, shopName, apt, settings.lembrete_janelas);
-  return c.json({ ok: true, identifier: result.identifier, lista_espera: result.listaEspera }, 201);
+  return c.json({ ok: true, identifier: result.identifier }, 201);
 });
 
 ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
@@ -178,11 +182,11 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
   if (to === "concluido") {
     const forma = String(body?.forma_pagamento ?? "").trim();
     if (!forma) return c.json({ error: "Informe a forma de pagamento para concluir." }, 400);
-    const professor = await get<{ comissao_percent: number }>(
-      "SELECT comissao_percent FROM professores WHERE id = ? AND tenant_id = ?",
-      [booking.professor_id, tenant],
+    const profissional = await get<{ comissao_percent: number }>(
+      "SELECT comissao_percent FROM profissionais WHERE id = ? AND tenant_id = ?",
+      [booking.profissional_id, tenant],
     );
-    const comissao = calcularComissao(booking.total, professor?.comissao_percent ?? 0);
+    const comissao = calcularComissao(booking.total, profissional?.comissao_percent ?? 0);
     await run(
       "UPDATE agendamentos SET status = 'concluido', forma_pagamento = ?, comissao_valor = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
       [forma, comissao, id, tenant],
@@ -191,7 +195,6 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
   } else if (to === "cancelado") {
     await cancelBooking(tenant, id);
     await cancelarFilaPendente(tenant, id);
-    await promoverListaEspera(tenant, booking.aula_id, booking.professor_id, booking.scheduled_date, booking.start_time);
   } else {
     await run(
       "UPDATE agendamentos SET status = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
@@ -216,6 +219,24 @@ ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {
     [id, tenant],
   );
   return c.json({ ok: true });
+});
+
+ownerRoutes.patch("/api/owner/agendamentos/:id/atendimento", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const id = Number(c.req.param("id"));
+  const body = await c.req.json().catch(() => null) as {
+    produtos_usados?: string; observacoes?: string;
+  } | null;
+  const booking = await getBooking(tenant, id);
+  if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
+  const produtosUsados = body?.produtos_usados !== undefined ? String(body.produtos_usados) : booking.produtos_usados;
+  const observacoes = body?.observacoes !== undefined ? String(body.observacoes) : booking.observacoes;
+  await run(
+    "UPDATE agendamentos SET produtos_usados = ?, observacoes = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+    [produtosUsados, observacoes, id, tenant],
+  );
+  return c.json({ ok: true, booking: await getBooking(tenant, id) });
 });
 
 ownerRoutes.post("/api/owner/agendamentos/:id/produtos", async (c) => {
@@ -300,113 +321,208 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   return r;
 }
 
-ownerRoutes.route("/api/owner/alunos", crud("alunos", ["name", "email", "phone", "nao_receber_whatsapp", "assinante", "assinatura_desde"], ["name", "phone"], { email: "", nao_receber_whatsapp: 0, assinante: 0, assinatura_desde: "" }));
-ownerRoutes.route("/api/owner/professores", crud("professores", ["name", "email", "title", "color", "comissao_percent"], ["name"], { email: "", title: "", color: "#12663D", comissao_percent: 0 }));
-ownerRoutes.route("/api/owner/aulas", crud("aulas", ["name", "description", "duration", "price", "capacidade", "color", "category"], ["name"], { description: "", color: "#12663D", category: "aula" }));
-ownerRoutes.route("/api/owner/produtos", crud("produtos", ["name", "brand", "category", "price", "cost", "stock"], ["name"], { brand: "", category: "", price: 0, cost: 0, stock: 0 }));
-ownerRoutes.route("/api/owner/pacotes", crud("pacotes", ["nome", "aulas_inclusas", "preco", "validade_dias", "ativo"], ["nome"], { preco: 0, validade_dias: 30, ativo: 1 }));
+ownerRoutes.route(
+  "/api/owner/clientes",
+  crud(
+    "clientes",
+    [
+      "name", "email", "phone", "nao_receber_whatsapp",
+      "anamnese_alergias", "anamnese_acido_remedio", "anamnese_gestacao",
+      "anamnese_procedimento_anterior", "anamnese_observacoes",
+    ],
+    ["name", "phone"],
+    {
+      email: "", nao_receber_whatsapp: 0,
+      anamnese_alergias: "", anamnese_acido_remedio: "", anamnese_gestacao: "",
+      anamnese_procedimento_anterior: "", anamnese_observacoes: "",
+    },
+  ),
+);
+ownerRoutes.route(
+  "/api/owner/profissionais",
+  crud(
+    "profissionais",
+    ["name", "email", "title", "color", "comissao_percent"],
+    ["name"],
+    { email: "", title: "", color: "#12663D", comissao_percent: 0 },
+  ),
+);
+ownerRoutes.route(
+  "/api/owner/procedimentos",
+  crud(
+    "procedimentos",
+    ["name", "description", "duration", "price", "color", "category"],
+    ["name"],
+    { description: "", color: "#12663D", category: "estetica" },
+  ),
+);
+ownerRoutes.route(
+  "/api/owner/pacotes",
+  crud(
+    "pacotes",
+    ["nome", "sessoes_inclusas", "preco", "validade_dias", "ativo"],
+    ["nome"],
+    { preco: 0, validade_dias: 30, ativo: 1 },
+  ),
+);
+ownerRoutes.route(
+  "/api/owner/produtos",
+  crud(
+    "produtos",
+    ["name", "brand", "category", "price", "cost", "stock"],
+    ["name"],
+    { brand: "", category: "", price: 0, cost: 0, stock: 0 },
+  ),
+);
 
-/* ---------- Pacotes e assinaturas do aluno ---------- */
+/* ---------- Anamnese e ficha da cliente ---------- */
 
-ownerRoutes.post("/api/owner/alunos/:id/pacote", async (c) => {
+ownerRoutes.get("/api/owner/clientes/:id/ficha", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
-  const alunoId = Number(c.req.param("id"));
+  const clienteId = Number(c.req.param("id"));
+  const cliente = await get(
+    "SELECT * FROM clientes WHERE id = ? AND tenant_id = ?",
+    [clienteId, tenant],
+  );
+  if (!cliente) return c.json({ error: "Cliente não encontrada." }, 404);
+  const historico = await query(
+    `SELECT b.*, s.name as procedimento_name, st.name as profissional_name
+     FROM agendamentos b
+     LEFT JOIN procedimentos s ON s.id = b.procedimento_id
+     LEFT JOIN profissionais st ON st.id = b.profissional_id
+     WHERE b.tenant_id = ? AND b.cliente_id = ?
+     ORDER BY b.scheduled_date DESC, b.start_time DESC`,
+    [tenant, clienteId],
+  );
+  const pacotes = await query(
+    `SELECT pa.*, p.nome as pacote_nome FROM pacotes_clientes pa
+     LEFT JOIN pacotes p ON p.id = pa.pacote_id
+     WHERE pa.tenant_id = ? AND pa.cliente_id = ? ORDER BY pa.comprado_em DESC`,
+    [tenant, clienteId],
+  );
+  return c.json({ cliente, historico, pacotes });
+});
+
+ownerRoutes.put("/api/owner/clientes/:id/anamnese", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const clienteId = Number(c.req.param("id"));
+  const body = await c.req.json().catch(() => null) as {
+    anamnese_alergias?: string;
+    anamnese_acido_remedio?: string;
+    anamnese_gestacao?: string;
+    anamnese_procedimento_anterior?: string;
+    anamnese_observacoes?: string;
+  } | null;
+  if (!body) return c.json({ error: "Dados inválidos." }, 400);
+  const cliente = await get<{ id: number }>(
+    "SELECT id FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant],
+  );
+  if (!cliente) return c.json({ error: "Cliente não encontrada." }, 404);
+  await run(
+    `UPDATE clientes SET
+       anamnese_alergias = ?, anamnese_acido_remedio = ?, anamnese_gestacao = ?,
+       anamnese_procedimento_anterior = ?, anamnese_observacoes = ?,
+       updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ?`,
+    [
+      String(body.anamnese_alergias ?? ""),
+      String(body.anamnese_acido_remedio ?? ""),
+      String(body.anamnese_gestacao ?? ""),
+      String(body.anamnese_procedimento_anterior ?? ""),
+      String(body.anamnese_observacoes ?? ""),
+      clienteId, tenant,
+    ],
+  );
+  const updated = await get("SELECT * FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant]);
+  return c.json({ ok: true, cliente: updated });
+});
+
+/* ---------- Pacotes da cliente ---------- */
+
+ownerRoutes.post("/api/owner/clientes/:id/pacote", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const clienteId = Number(c.req.param("id"));
   const body = await c.req.json().catch(() => null) as { pacote_id?: number; forma_pagamento?: string } | null;
   const pacoteId = Number(body?.pacote_id ?? 0);
   const forma = String(body?.forma_pagamento ?? "").trim();
   if (!Number.isInteger(pacoteId) || pacoteId <= 0) return c.json({ error: "Escolha o pacote." }, 400);
   if (!forma) return c.json({ error: "Informe a forma de pagamento." }, 400);
-  const aluno = await get<{ id: number }>("SELECT id FROM alunos WHERE id = ? AND tenant_id = ?", [alunoId, tenant]);
-  if (!aluno) return c.json({ error: "Aluno não encontrado." }, 404);
-  const pacote = await get<{ id: number; aulas_inclusas: number; validade_dias: number }>(
-    "SELECT id, aulas_inclusas, validade_dias FROM pacotes WHERE id = ? AND tenant_id = ?", [pacoteId, tenant],
+  const cliente = await get<{ id: number }>("SELECT id FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant]);
+  if (!cliente) return c.json({ error: "Cliente não encontrada." }, 404);
+  const pacote = await get<{ id: number; sessoes_inclusas: number; validade_dias: number }>(
+    "SELECT id, sessoes_inclusas, validade_dias FROM pacotes WHERE id = ? AND tenant_id = ?", [pacoteId, tenant],
   );
   if (!pacote) return c.json({ error: "Pacote não encontrado." }, 404);
   const hoje = todayISO();
   const valido = new Date(Date.now() + pacote.validade_dias * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   await run(
-    "INSERT INTO pacotes_alunos (tenant_id, aluno_id, pacote_id, creditos_restantes, comprado_em, valido_ate, forma_pagamento) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    [tenant, alunoId, pacoteId, pacote.aulas_inclusas, hoje, valido, forma],
+    "INSERT INTO pacotes_clientes (tenant_id, cliente_id, pacote_id, creditos_restantes, comprado_em, valido_ate, forma_pagamento) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    [tenant, clienteId, pacoteId, pacote.sessoes_inclusas, hoje, valido, forma],
   );
   return c.json({ ok: true }, 201);
 });
 
-ownerRoutes.get("/api/owner/alunos/:id/pacotes", async (c) => {
+ownerRoutes.get("/api/owner/clientes/:id/pacotes", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
   const rows = await query(
-    `SELECT pa.*, p.nome as pacote_nome FROM pacotes_alunos pa
+    `SELECT pa.*, p.nome as pacote_nome FROM pacotes_clientes pa
      LEFT JOIN pacotes p ON p.id = pa.pacote_id
-     WHERE pa.tenant_id = ? AND pa.aluno_id = ? ORDER BY pa.comprado_em DESC`,
+     WHERE pa.tenant_id = ? AND pa.cliente_id = ? ORDER BY pa.comprado_em DESC`,
     [tenant, Number(c.req.param("id"))],
   );
   return c.json({ pacotes: rows });
 });
 
-ownerRoutes.post("/api/owner/alunos/:id/assinatura", async (c) => {
+ownerRoutes.post("/api/owner/clientes/:id/opt-out", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
-  const alunoId = Number(c.req.param("id"));
-  const body = await c.req.json().catch(() => null) as { aulas_mes?: number; preco_mensal?: number } | null;
-  const aulasMes = Number(body?.aulas_mes ?? 0);
-  const preco = Number(body?.preco_mensal ?? 0);
-  if (!Number.isInteger(aulasMes) || aulasMes < 0) return c.json({ error: "Aulas por mês inválidas." }, 400);
-  if (!(preco >= 0)) return c.json({ error: "Preço inválido." }, 400);
-  const aluno = await get<{ id: number }>("SELECT id FROM alunos WHERE id = ? AND tenant_id = ?", [alunoId, tenant]);
-  if (!aluno) return c.json({ error: "Aluno não encontrado." }, 404);
-  await run(
-    "UPDATE assinaturas SET ativa = 0 WHERE tenant_id = ? AND aluno_id = ?", [tenant, alunoId],
-  );
-  await run(
-    "INSERT INTO assinaturas (tenant_id, aluno_id, aulas_mes, preco_mensal, inicio, ativa) VALUES (?, ?, ?, ?, ?, 1)",
-    [tenant, alunoId, aulasMes, preco, todayISO()],
-  );
-  await run(
-    "UPDATE alunos SET assinante = 1, assinatura_desde = ? WHERE id = ? AND tenant_id = ?",
-    [todayISO(), alunoId, tenant],
-  );
-  return c.json({ ok: true }, 201);
-});
-
-ownerRoutes.get("/api/owner/alunos/:id/assinatura", async (c) => {
-  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const tenant = tenantId(c);
-  const row = await get(
-    "SELECT * FROM assinaturas WHERE tenant_id = ? AND aluno_id = ? AND ativa = 1 ORDER BY inicio DESC LIMIT 1",
-    [tenant, Number(c.req.param("id"))],
-  );
-  return c.json({ assinatura: row ?? null });
-});
-
-ownerRoutes.post("/api/owner/alunos/:id/assinatura-pagamento", async (c) => {
-  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const tenant = tenantId(c);
-  const alunoId = Number(c.req.param("id"));
-  const body = await c.req.json().catch(() => null) as { mes?: string; valor?: number; forma_pagamento?: string } | null;
-  const mes = String(body?.mes ?? "");
-  const valor = Number(body?.valor ?? 0);
-  const forma = String(body?.forma_pagamento ?? "").trim();
-  if (!/^\d{4}-\d{2}$/.test(mes)) return c.json({ error: "Mês inválido (AAAA-MM)." }, 400);
-  if (!(valor > 0)) return c.json({ error: "Valor inválido." }, 400);
-  if (!forma) return c.json({ error: "Informe a forma de pagamento." }, 400);
-  const aluno = await get<{ id: number }>("SELECT id FROM alunos WHERE id = ? AND tenant_id = ?", [alunoId, tenant]);
-  if (!aluno) return c.json({ error: "Aluno não encontrado." }, 404);
-  await run(
-    "INSERT INTO assinatura_pagamentos (tenant_id, aluno_id, mes, valor, forma_pagamento) VALUES (?, ?, ?, ?, ?)",
-    [tenant, alunoId, mes, valor, forma],
-  );
-  return c.json({ ok: true }, 201);
-});
-
-ownerRoutes.post("/api/owner/alunos/:id/opt-out", async (c) => {
-  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const tenant = tenantId(c);
-  const alunoId = Number(c.req.param("id"));
+  const clienteId = Number(c.req.param("id"));
   const body = await c.req.json().catch(() => null) as { nao_receber_whatsapp?: boolean } | null;
   await run(
-    "UPDATE alunos SET nao_receber_whatsapp = ? WHERE id = ? AND tenant_id = ?",
-    [body?.nao_receber_whatsapp ? 1 : 0, alunoId, tenant],
+    "UPDATE clientes SET nao_receber_whatsapp = ? WHERE id = ? AND tenant_id = ?",
+    [body?.nao_receber_whatsapp ? 1 : 0, clienteId, tenant],
   );
+  return c.json({ ok: true });
+});
+
+/* ---------- Vínculo profissional × procedimento ---------- */
+
+ownerRoutes.get("/api/owner/profissionais/:id/procedimentos", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const rows = await query(
+    `SELECT pr.* FROM procedimentos pr
+     JOIN profissional_procedimentos pp ON pp.procedimento_id = pr.id AND pp.tenant_id = pr.tenant_id
+     WHERE pp.tenant_id = ? AND pp.profissional_id = ? ORDER BY pr.name`,
+    [tenant, Number(c.req.param("id"))],
+  );
+  return c.json({ procedimentos: rows });
+});
+
+ownerRoutes.put("/api/owner/profissionais/:id/procedimentos", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const profissionalId = Number(c.req.param("id"));
+  const body = await c.req.json().catch(() => null) as { procedimento_ids?: number[] } | null;
+  const ids = Array.isArray(body?.procedimento_ids) ? body!.procedimento_ids.map(Number) : [];
+  const profissional = await get<{ id: number }>(
+    "SELECT id FROM profissionais WHERE id = ? AND tenant_id = ?", [profissionalId, tenant],
+  );
+  if (!profissional) return c.json({ error: "Profissional não encontrada." }, 404);
+  await run(
+    "DELETE FROM profissional_procedimentos WHERE tenant_id = ? AND profissional_id = ?",
+    [tenant, profissionalId],
+  );
+  for (const procedimentoId of ids) {
+    if (!Number.isInteger(procedimentoId) || procedimentoId <= 0) continue;
+    await run(
+      "INSERT OR IGNORE INTO profissional_procedimentos (tenant_id, profissional_id, procedimento_id) VALUES (?, ?, ?)",
+      [tenant, profissionalId, procedimentoId],
+    );
+  }
   return c.json({ ok: true });
 });

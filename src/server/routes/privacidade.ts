@@ -1,11 +1,4 @@
 // Política de Privacidade pública do facin.app — GET /privacidade.
-//
-// 100% pública por construção: vive fora de /api/*, e o guarda do dono em
-// index.ts só cobre /api/*. Servida pelo Worker (HTML no corpo da
-// resposta, sem JS do SPA) — por isso o wrangler.toml inclui
-// "/privacidade" no run_worker_first; sem isso o SPA fallback serviria o
-// index.html e a política não estaria no HTML. É a URL que o Google pede
-// na tela de consentimento OAuth.
 
 export const PRIVACIDADE_HTML = `<!doctype html>
 <html lang="pt-BR">
@@ -19,7 +12,7 @@ export const PRIVACIDADE_HTML = `<!doctype html>
     margin: 0;
     background: #F4F1EA;
     color: #181715;
-    font-family: Outfit, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: Outfit, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     line-height: 1.6;
   }
   main { max-width: 40rem; margin: 0 auto; padding: 2.5rem 1.25rem 3rem; }
@@ -43,28 +36,28 @@ export const PRIVACIDADE_HTML = `<!doctype html>
 <main>
   <p class="marca">facin.app</p>
   <h1>Política de Privacidade</h1>
-  <p>estudio.facin.app é a plataforma de agendamento e gestão para estúdios.</p>
+  <p>estetica.facin.app é a plataforma de agendamento e gestão para clínicas de estética e sobrancelha.</p>
 
   <h2>Dados que coletamos</h2>
   <ul>
-    <li><strong>Do aluno</strong>, que agenda uma aula: nome, telefone, agendamentos e aulas escolhidas.</li>
-    <li><strong>Do dono do estúdio:</strong> quando ele entra com a conta Google, nome e e-mail da conta Google; quando cria a conta com e-mail e senha, o e-mail informado.</li>
+    <li><strong>Da cliente</strong>, que agenda um procedimento: nome, telefone, agendamentos, procedimentos escolhidos e anamnese preenchida pela profissional (alergias, uso de ácido ou remédio, gestação, procedimento anterior e observações).</li>
+    <li><strong>Da dona da clínica:</strong> quando ela entra com a conta Google, nome e e-mail da conta Google; quando cria a conta com e-mail e senha, o e-mail informado.</li>
   </ul>
 
   <h2>Para que usamos os dados</h2>
-  <p>Usamos os dados para o agendamento, a lista de presença, o histórico de aulas e os lembretes.</p>
+  <p>Usamos os dados para o agendamento, a ficha da cliente, o histórico de procedimentos, a anamnese consultada no atendimento e os lembretes.</p>
 
   <h2>Compartilhamento</h2>
   <p>Não vendemos os seus dados nem os compartilhamos com terceiros. Só o necessário para o aplicativo funcionar, a hospedagem na Cloudflare e o login via Google.</p>
 
   <h2>Exclusão dos dados</h2>
-  <p>Para pedir a exclusão dos seus dados, fale com o estúdio onde você agendou. Apagamos os dados do aluno (nome, telefone e histórico de agendamentos) em até 30 dias.</p>
+  <p>Para pedir a exclusão dos seus dados, fale com a clínica onde você agendou. Apagamos os dados da cliente (nome, telefone, anamnese e histórico de agendamentos) em até 30 dias.</p>
 
   <h2>Contato</h2>
   <p><a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a></p>
 
   <p><a class="voltar" href="/">← Voltar para o agendamento</a></p>
-  <footer>estudio.facin.app. Agendamento e gestão para estúdios.</footer>
+  <footer>estetica.facin.app. Agendamento e gestão para clínicas de estética e sobrancelha.</footer>
 </main>
 </body>
 </html>`;

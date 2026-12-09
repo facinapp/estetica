@@ -1,4 +1,4 @@
-/** Cliente HTTP mínimo do facin-estudio (fetch + JSON). */
+/** Cliente HTTP mínimo do facin-estetica (fetch + JSON). */
 
 const TOKEN_KEY = "facin_token";
 const TENANT_KEY = "facin_tenant";
@@ -43,18 +43,17 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   return data as T;
 }
 
-export interface Aula {
+export interface Procedimento {
   id: number;
   name: string;
   description: string;
   duration: number;
   price: number;
-  capacidade: number;
   color: string;
   category: string;
 }
 
-export interface Professor {
+export interface Profissional {
   id: number;
   name: string;
   title: string;
@@ -62,14 +61,26 @@ export interface Professor {
   comissao_percent?: number;
 }
 
-export interface Aluno {
+export interface Cliente {
   id: number;
   name: string;
   email: string;
   phone: string;
   nao_receber_whatsapp?: number;
-  assinante?: number;
-  assinatura_desde?: string;
+  anamnese_alergias?: string;
+  anamnese_acido_remedio?: string;
+  anamnese_gestacao?: string;
+  anamnese_procedimento_anterior?: string;
+  anamnese_observacoes?: string;
+}
+
+export interface Pacote {
+  id: number;
+  nome: string;
+  sessoes_inclusas: number;
+  preco: number;
+  validade_dias: number;
+  ativo: number;
 }
 
 export interface Produto {
@@ -82,27 +93,19 @@ export interface Produto {
   stock: number;
 }
 
-export interface Pacote {
-  id: number;
-  nome: string;
-  aulas_inclusas: number;
-  preco: number;
-  validade_dias: number;
-  ativo: number;
-}
-
 export interface Agendamento {
   id: number;
   identifier: string;
-  aluno_id: number;
-  aula_id: number;
-  professor_id: number;
+  cliente_id: number;
+  procedimento_id: number;
+  profissional_id: number;
   scheduled_date: string;
   start_time: string;
   end_time: string;
   status: string;
   origem: string;
   observacoes: string;
+  produtos_usados?: string;
   termo_aceito: number;
   total: number;
   forma_pagamento: string;
@@ -110,18 +113,23 @@ export interface Agendamento {
   credito_origem: string;
   sinal_valor: number;
   sinal_status: string;
-  aluno_name?: string;
-  aluno_phone?: string;
-  aula_name?: string;
-  professor_name?: string;
+  cliente_name?: string;
+  cliente_phone?: string;
+  procedimento_name?: string;
+  profissional_name?: string;
+  anamnese_alergias?: string;
+  anamnese_acido_remedio?: string;
+  anamnese_gestacao?: string;
+  anamnese_procedimento_anterior?: string;
+  anamnese_observacoes?: string;
 }
 
 export interface FilaItem {
   id: number;
   agendamento_id: number;
   identifier: string;
-  aluno_name: string;
-  aluno_phone: string;
+  cliente_name: string;
+  cliente_phone: string;
   tipo: string;
   janela_min: number | null;
   mensagem: string;
