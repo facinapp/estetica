@@ -15,7 +15,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const TENANT_TABLES = [
   "profissionais", "folgas_profissional", "procedimentos", "profissional_procedimentos",
-  "clientes", "pacotes", "pacotes_clientes", "agendamentos",
+  "clientes", "produtos", "pacotes", "pacotes_clientes", "agendamentos", "agendamento_produtos",
   "lembretes_fila", "mensagens_agendadas", "mensagem_envios",
   "configuracoes", "owner_auth",
 ];

@@ -1,10 +1,10 @@
 /**
  * Seed do piloto estética — dados de exemplo em PT-BR, sem dado real.
  *
- * Profissionais, procedimentos com duração própria, clientes com anamnese
- * e pacotes de sessões. O seed só insere quando a tabela está vazia no D1
- * inteiro (piloto) ou quando o tenant novo não tem profissionais
- * (seedTenant, cadastro). Sample data must never fail a request.
+ * Profissionais, procedimentos com duração própria, clientes com anamnese,
+ * pacotes de sessões e cosméticos de balcão. O seed só insere quando a
+ * tabela está vazia no D1 inteiro (piloto) ou quando o tenant novo não tem
+ * profissionais (seedTenant, cadastro). Sample data must never fail a request.
  */
 import { get, query, run } from "./db.ts";
 
@@ -48,6 +48,15 @@ const PACOTES: ReadonlyArray<readonly [number, string, number, number, number, n
   [1, "Pacote 4 drenagens", 4, 480, 60, 1],
   [2, "Pacote 4 limpezas de pele", 4, 400, 60, 1],
   [3, "Pacote mensal de sobrancelha", 4, 160, 30, 1],
+];
+
+/** [id, name, brand, category, price, cost, stock] — cosméticos de uso em casa */
+const PRODUTOS: ReadonlyArray<readonly [number, string, string, string, number, number, number]> = [
+  [1, "Sérum vitamina C", "Casa", "rosto", 89.9, 35, 12],
+  [2, "Protetor solar FPS 50", "Casa", "rosto", 69.9, 28, 18],
+  [3, "Hidratante facial", "Casa", "rosto", 59.9, 22, 15],
+  [4, "Óleo para massagem", "Casa", "corpo", 49.9, 18, 10],
+  [5, "Máscara calmante", "Casa", "rosto", 39.9, 14, 8],
 ];
 
 async function seedIfEmpty(
@@ -94,6 +103,7 @@ export async function ensureSeeded(): Promise<void> {
       CLIENTES,
     );
     await seedIfEmpty("pacotes", ["id", "nome", "sessoes_inclusas", "preco", "validade_dias", "ativo"], PACOTES);
+    await seedIfEmpty("produtos", ["id", "name", "brand", "category", "price", "cost", "stock"], PRODUTOS);
     const links = await get<{ count: number }>("SELECT COUNT(*) as count FROM profissional_procedimentos");
     if ((links?.count ?? 0) === 0) {
       await seedProfissionalProcedimentosDefault("default");
@@ -150,6 +160,12 @@ export async function seedTenant(tenant: string): Promise<void> {
     await run(
       "INSERT INTO pacotes (tenant_id, nome, sessoes_inclusas, preco, validade_dias, ativo) VALUES (?, ?, ?, ?, ?, ?)",
       [tenant, nome, sessoes, preco, validadeDias, ativo],
+    );
+  }
+  for (const [, name, brand, category, price, cost, stock] of PRODUTOS) {
+    await run(
+      "INSERT INTO produtos (tenant_id, name, brand, category, price, cost, stock) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [tenant, name, brand, category, price, cost, stock],
     );
   }
   await run(

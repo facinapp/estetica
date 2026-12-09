@@ -127,7 +127,12 @@ ownerRoutes.get("/api/owner/agendamentos/:id", async (c) => {
   const tenant = tenantId(c);
   const booking = await getBooking(tenant, Number(c.req.param("id")));
   if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
-  return c.json(booking);
+  const produtos = await query(
+    `SELECT ap.*, p.name as produto_name FROM agendamento_produtos ap
+     LEFT JOIN produtos p ON p.id = ap.produto_id WHERE ap.tenant_id = ? AND ap.agendamento_id = ?`,
+    [tenant, booking.id],
+  );
+  return c.json({ ...booking, produtos });
 });
 
 ownerRoutes.post("/api/owner/agendamentos", async (c) => {
@@ -225,13 +230,44 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/atendimento", async (c) => {
   } | null;
   const booking = await getBooking(tenant, id);
   if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
-  const produtos = body?.produtos_usados !== undefined ? String(body.produtos_usados) : booking.produtos_usados;
+  const produtosUsados = body?.produtos_usados !== undefined ? String(body.produtos_usados) : booking.produtos_usados;
   const observacoes = body?.observacoes !== undefined ? String(body.observacoes) : booking.observacoes;
   await run(
     "UPDATE agendamentos SET produtos_usados = ?, observacoes = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-    [produtos, observacoes, id, tenant],
+    [produtosUsados, observacoes, id, tenant],
   );
   return c.json({ ok: true, booking: await getBooking(tenant, id) });
+});
+
+ownerRoutes.post("/api/owner/agendamentos/:id/produtos", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const id = Number(c.req.param("id"));
+  const body = await c.req.json().catch(() => null) as {
+    produto_id?: number; quantidade?: number; forma_pagamento?: string;
+  } | null;
+  const produtoId = Number(body?.produto_id ?? 0);
+  const quantidade = Number(body?.quantidade ?? 1);
+  const forma = String(body?.forma_pagamento ?? "").trim();
+  if (!Number.isInteger(produtoId) || produtoId <= 0) return c.json({ error: "Escolha o produto." }, 400);
+  if (!Number.isInteger(quantidade) || quantidade <= 0) return c.json({ error: "Quantidade inválida." }, 400);
+  if (!forma) return c.json({ error: "Informe a forma de pagamento." }, 400);
+  const booking = await getBooking(tenant, id);
+  if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
+  const produto = await get<{ id: number; price: number; stock: number }>(
+    "SELECT id, price, stock FROM produtos WHERE id = ? AND tenant_id = ?", [produtoId, tenant],
+  );
+  if (!produto) return c.json({ error: "Produto não encontrado." }, 404);
+  if (produto.stock < quantidade) return c.json({ error: "Estoque insuficiente." }, 409);
+  await run(
+    "UPDATE produtos SET stock = stock - ? WHERE id = ? AND tenant_id = ?",
+    [quantidade, produtoId, tenant],
+  );
+  await run(
+    "INSERT INTO agendamento_produtos (tenant_id, agendamento_id, produto_id, quantidade, preco_unitario, forma_pagamento) VALUES (?, ?, ?, ?, ?, ?)",
+    [tenant, id, produtoId, quantidade, produto.price, forma],
+  );
+  return c.json({ ok: true }, 201);
 });
 
 /* ---------- Cadastros ---------- */
@@ -327,6 +363,15 @@ ownerRoutes.route(
     ["nome", "sessoes_inclusas", "preco", "validade_dias", "ativo"],
     ["nome"],
     { preco: 0, validade_dias: 30, ativo: 1 },
+  ),
+);
+ownerRoutes.route(
+  "/api/owner/produtos",
+  crud(
+    "produtos",
+    ["name", "brand", "category", "price", "cost", "stock"],
+    ["name"],
+    { brand: "", category: "", price: 0, cost: 0, stock: 0 },
   ),
 );
 

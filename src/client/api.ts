@@ -83,6 +83,16 @@ export interface Pacote {
   ativo: number;
 }
 
+export interface Produto {
+  id: number;
+  name: string;
+  brand: string;
+  category: string;
+  price: number;
+  cost: number;
+  stock: number;
+}
+
 export interface Agendamento {
   id: number;
   identifier: string;

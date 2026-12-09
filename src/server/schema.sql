@@ -2,8 +2,8 @@
 --
 -- Domínio: atendimento individual por procedimento (duração própria),
 -- profissionais (esteticistas e designers de sobrancelha), clientes com
--- anamnese simples, pacotes de sessões e caixa do dia. Sem turma, sem
--- lista de espera, sem assinatura e sem balcão de produtos.
+-- anamnese simples, pacotes de sessões, produtos de balcão e caixa do dia.
+-- Sem turma, sem lista de espera e sem assinatura.
 --
 -- Todo tenant (clínica) vive no mesmo D1 do produto; TODA tabela carrega
 -- tenant_id e TODA query filtra por ele. Ver lib/tenancy.ts.
@@ -112,6 +112,19 @@ CREATE TABLE IF NOT EXISTS clientes (
 );
 CREATE INDEX IF NOT EXISTS idx_clientes_tenant ON clientes(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_clientes_tenant_phone ON clientes(tenant_id, phone);
+CREATE TABLE IF NOT EXISTS produtos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL DEFAULT '',
+  brand TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  price REAL NOT NULL DEFAULT 0,
+  cost REAL NOT NULL DEFAULT 0,
+  stock INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_produtos_tenant ON produtos(tenant_id);
 CREATE TABLE IF NOT EXISTS pacotes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
@@ -166,6 +179,17 @@ CREATE INDEX IF NOT EXISTS idx_agendamentos_tenant_date ON agendamentos(tenant_i
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_tenant_identifier ON agendamentos(tenant_id, identifier);
 CREATE INDEX IF NOT EXISTS idx_agendamentos_profissional_dia
   ON agendamentos(tenant_id, profissional_id, scheduled_date);
+CREATE TABLE IF NOT EXISTS agendamento_produtos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  agendamento_id INTEGER NOT NULL REFERENCES agendamentos(id) ON DELETE CASCADE,
+  produto_id INTEGER NOT NULL REFERENCES produtos(id) ON DELETE CASCADE,
+  quantidade INTEGER NOT NULL DEFAULT 1,
+  preco_unitario REAL NOT NULL DEFAULT 0,
+  forma_pagamento TEXT NOT NULL DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_agendamento_produtos_tenant ON agendamento_produtos(tenant_id, agendamento_id);
 CREATE TABLE IF NOT EXISTS lembretes_fila (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',

@@ -1,6 +1,6 @@
 /** Painel da dona — hoje, procedimentos, clientes e caixa (navegação inferior, 4 abas). */
 import { useEffect, useState } from "preact/hooks";
-import { api, getToken, setToken, type Agendamento, type Procedimento, type Profissional, type Cliente, type Pacote, type FilaItem } from "./api";
+import { api, getToken, setToken, type Agendamento, type Procedimento, type Profissional, type Cliente, type Pacote, type Produto, type FilaItem } from "./api";
 import { LoginView } from "./components/login-view";
 import { SettingsView } from "./components/settings-view";
 import { MessagesView } from "./components/messages-view";
@@ -327,6 +327,7 @@ function ProcedimentosTab() {
   const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
   const [profissionais, setProfissionais] = useState<Profissional[]>([]);
   const [pacotes, setPacotes] = useState<Pacote[]>([]);
+  const [produtos, setProdutos] = useState<Produto[]>([]);
   const [erro, setErro] = useState("");
   const [novo, setNovo] = useState({ name: "", description: "", duration: 60, price: 120 });
 
@@ -338,6 +339,8 @@ function ProcedimentosTab() {
       setProfissionais(p.profissionais);
       const pc = await api<{ pacotes: Pacote[] }>("GET", "/api/owner/pacotes");
       setPacotes(pc.pacotes);
+      const pr = await api<{ produtos: Produto[] }>("GET", "/api/owner/produtos");
+      setProdutos(pr.produtos);
     } catch (e) {
       setErro((e as Error).message);
     }
@@ -415,6 +418,19 @@ function ProcedimentosTab() {
           </div>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
             {p.sessoes_inclusas} sessões · válido por {p.validade_dias} dias
+          </p>
+        </div>
+      ))}
+
+      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Produtos</h2>
+      {produtos.map((p) => (
+        <div key={p.id} class="card" style={{ marginBottom: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+            <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
+            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.price)}</p>
+          </div>
+          <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
+            Estoque: {p.stock} {p.stock <= 3 ? "· estoque baixo" : ""}
           </p>
         </div>
       ))}
@@ -568,7 +584,7 @@ function CaixaTab() {
   const [caixa, setCaixa] = useState<null | {
     total: number; por_forma: Record<string, number>;
     comissao_por_profissional: Array<{ profissional_id: number; profissional_name: string; comissao: number; atendimentos: number }>;
-    atendimentos: number; sinais: number;
+    atendimentos: number; produtos: number; sinais: number;
   }>(null);
   const [erro, setErro] = useState("");
 
@@ -602,6 +618,7 @@ function CaixaTab() {
             <p class="font-mono" style={{ margin: 0, fontSize: 32, fontWeight: 700 }}>{formatBRL(caixa.total)}</p>
             <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>
               {caixa.atendimentos} {caixa.atendimentos === 1 ? "atendimento" : "atendimentos"}
+              {" · "}{caixa.produtos} {caixa.produtos === 1 ? "produto" : "produtos"} vendidos
             </p>
           </div>
           <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Por forma de pagamento</h2>

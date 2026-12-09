@@ -39,7 +39,7 @@ const BOOKING = (over: Record<string, unknown> = {}) => JSON.stringify({
   termo_aceito: true, ...over,
 });
 
-test("API: seed do piloto carrega procedimentos, profissionais e pacotes", async () => {
+test("API: seed do piloto carrega procedimentos, profissionais, pacotes e produtos", async () => {
   const { req } = setup();
   const { res, body } = await req("/api/public/procedimentos");
   assert.equal(res.status, 200);
@@ -57,6 +57,9 @@ test("API: seed do piloto carrega procedimentos, profissionais e pacotes", async
   assert.equal(pacotes.body.pacotes.length, 3);
   assert.equal(pacotes.body.pacotes[0].nome, "Pacote mensal de sobrancelha");
   assert.equal(pacotes.body.pacotes[0].sessoes_inclusas, 4);
+  const produtos = await req("/api/owner/produtos");
+  assert.equal(produtos.body.produtos.length, 5);
+  assert.ok(produtos.body.produtos.some((p: any) => p.name === "Sérum vitamina C"));
   const loja = await req("/api/public/loja");
   assert.equal(loja.body.pix.configurado, false);
 });
@@ -180,6 +183,27 @@ test("API: transições de status e conclusão com comissão travada", async () 
   assert.equal(back.res.status, 400);
 });
 
+test("API: venda de produto baixa o estoque, nunca negativo", async () => {
+  const { req } = setup();
+  const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
+  const id = created.body.booking.id as number;
+  const tooMuch = await req(`/api/owner/agendamentos/${id}/produtos`, {
+    method: "POST",
+    body: JSON.stringify({ produto_id: 1, quantidade: 13, forma_pagamento: "pix" }),
+  });
+  assert.equal(tooMuch.res.status, 409);
+  const ok = await req(`/api/owner/agendamentos/${id}/produtos`, {
+    method: "POST",
+    body: JSON.stringify({ produto_id: 1, quantidade: 2, forma_pagamento: "pix" }),
+  });
+  assert.equal(ok.res.status, 201);
+  const produtos = await req("/api/owner/produtos");
+  assert.equal(produtos.body.produtos.find((p: any) => p.id === 1).stock, 10);
+  const detalhe = await req(`/api/owner/agendamentos/${id}`);
+  assert.equal(detalhe.body.produtos.length, 1);
+  assert.equal(detalhe.body.produtos[0].quantidade, 2);
+});
+
 test("API: anamnese salva e aparece na ficha e no atendimento", async () => {
   const { req } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
@@ -264,6 +288,6 @@ test("guarda: sem Access configurado, rotas da dona seguem em modo piloto aberto
   const { req } = setup();
   const resumo = await req("/api/owner/resumo");
   assert.equal(resumo.res.status, 200);
-  const clientes = await req("/api/owner/clientes");
-  assert.equal(clientes.res.status, 200);
+  const produtos = await req("/api/owner/produtos");
+  assert.equal(produtos.res.status, 200);
 });

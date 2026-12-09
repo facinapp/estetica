@@ -166,10 +166,11 @@ export interface CaixaRow {
     atendimentos: number;
   }>;
   atendimentos: number;
+  produtos: number;
   sinais: number;
 }
 
-/** Caixa do dia: agendamentos concluídos no dia. */
+/** Caixa do dia: agendamentos concluídos + produtos vendidos no dia. */
 export async function caixaDoDia(tenant: string, dateISO: string): Promise<CaixaRow> {
   const concluidos = await query<{
     total: number;
@@ -182,6 +183,11 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
             COALESCE(st.name, '') as profissional_name, b.comissao_valor
      FROM agendamentos b LEFT JOIN profissionais st ON st.id = b.profissional_id
      WHERE b.tenant_id = ? AND b.scheduled_date = ? AND b.status = 'concluido'`,
+    [tenant, dateISO],
+  );
+  const produtos = await query<{ total: number; forma_pagamento: string }>(
+    `SELECT (quantidade * preco_unitario) as total, forma_pagamento
+     FROM agendamento_produtos WHERE tenant_id = ? AND substr(created_at, 1, 10) = ?`,
     [tenant, dateISO],
   );
   const sinais = await query<{ valor: number }>(
@@ -207,6 +213,13 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
     entry.atendimentos += 1;
     comissaoMap.set(row.profissional_id, entry);
   }
+  let produtosTotal = 0;
+  for (const row of produtos) {
+    const forma = row.forma_pagamento || "não informado";
+    porForma[forma] = (porForma[forma] ?? 0) + row.total;
+    total += row.total;
+    produtosTotal += 1;
+  }
   let sinaisTotal = 0;
   for (const row of sinais) sinaisTotal += row.valor;
   return {
@@ -222,6 +235,7 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
       atendimentos: v.atendimentos,
     })),
     atendimentos,
+    produtos: produtosTotal,
     sinais: Math.round(sinaisTotal * 100) / 100,
   };
 }
@@ -259,7 +273,7 @@ export function caixaResumoTexto(caixa: CaixaRow): string {
   const formas = Object.entries(caixa.por_forma)
     .map(([forma, valor]) => `${forma}: ${formatBRL(valor)}`)
     .join(", ");
-  return `Caixa de ${caixa.date}: ${formatBRL(caixa.total)} (${caixa.atendimentos} atendimentos). ${formas}`;
+  return `Caixa de ${caixa.date}: ${formatBRL(caixa.total)} (${caixa.atendimentos} atendimentos, ${caixa.produtos} produtos). ${formas}`;
 }
 
 export { parseLocalISO, janelaVencida, run };
