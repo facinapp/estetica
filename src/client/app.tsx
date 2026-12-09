@@ -1,6 +1,6 @@
-/** Painel do dono — hoje, aulas, alunos e caixa (navegação inferior, 4 abas). */
+/** Painel da dona — hoje, procedimentos, clientes e caixa (navegação inferior, 4 abas). */
 import { useEffect, useState } from "preact/hooks";
-import { api, getToken, setToken, type Agendamento, type Aula, type Professor, type Aluno, type Produto, type Pacote, type FilaItem } from "./api";
+import { api, getToken, setToken, type Agendamento, type Procedimento, type Profissional, type Cliente, type Pacote, type FilaItem } from "./api";
 import { LoginView } from "./components/login-view";
 import { SettingsView } from "./components/settings-view";
 import { MessagesView } from "./components/messages-view";
@@ -20,12 +20,22 @@ function statusPill(status: string): { bg: string; color: string; label: string 
     case "confirmado": return { bg: "#E3F1EA", color: "#0D4F2F", label: "Confirmado" };
     case "concluido": return { bg: "#E3F1EA", color: "#0D4F2F", label: "Concluído" };
     case "cancelado": return { bg: "#FBE6E4", color: "#8B1D1D", label: "Cancelado" };
-    case "lista_espera": return { bg: "#E7E2D7", color: "#4A4640", label: "Lista de espera" };
     default: return { bg: "#E7E2D7", color: "#4A4640", label: status };
   }
 }
 
-type Aba = "hoje" | "aulas" | "alunos" | "caixa" | "mensagens" | "config";
+function anamneseResumo(b: Agendamento): string {
+  const partes = [
+    b.anamnese_alergias && `Alergias: ${b.anamnese_alergias}`,
+    b.anamnese_acido_remedio && `Ácido/remédio: ${b.anamnese_acido_remedio}`,
+    b.anamnese_gestacao && `Gestação: ${b.anamnese_gestacao}`,
+    b.anamnese_procedimento_anterior && `Anterior: ${b.anamnese_procedimento_anterior}`,
+    b.anamnese_observacoes && b.anamnese_observacoes,
+  ].filter(Boolean);
+  return partes.join(" · ");
+}
+
+type Aba = "hoje" | "procedimentos" | "clientes" | "caixa" | "mensagens" | "config";
 
 export function App() {
   const [logado, setLogado] = useState(false);
@@ -35,7 +45,7 @@ export function App() {
   useEffect(() => {
     const token = getToken();
     if (!token) {
-      api<{ hasPin: boolean }>("GET", "/api/owner/status")
+      api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status")
         .then((s) => {
           if (!s.hasPin && !s.accessConfigured) setLogado(true);
           setChecando(false);
@@ -72,8 +82,8 @@ export function App() {
       </header>
 
       {aba === "hoje" && <Hoje />}
-      {aba === "aulas" && <AulasTab />}
-      {aba === "alunos" && <AlunosTab />}
+      {aba === "procedimentos" && <ProcedimentosTab />}
+      {aba === "clientes" && <ClientesTab />}
       {aba === "caixa" && <CaixaTab />}
       {aba === "mensagens" && <MessagesView />}
       {aba === "config" && <SettingsView />}
@@ -84,7 +94,7 @@ export function App() {
           borderTop: "1px solid #D4CEC2", display: "flex", zIndex: 10,
         }}
       >
-        {(["hoje", "aulas", "alunos", "caixa"] as Aba[]).map((t) => (
+        {(["hoje", "procedimentos", "clientes", "caixa"] as Aba[]).map((t) => (
           <button
             key={t}
             style={{
@@ -95,8 +105,8 @@ export function App() {
             onClick={() => setAba(t)}
           >
             {t === "hoje" && "Hoje"}
-            {t === "aulas" && "Aulas"}
-            {t === "alunos" && "Alunos"}
+            {t === "procedimentos" && "Procedimentos"}
+            {t === "clientes" && "Clientes"}
             {t === "caixa" && "Caixa"}
           </button>
         ))}
@@ -112,7 +122,7 @@ function Hoje() {
   }>(null);
   const [fila, setFila] = useState<FilaItem[]>([]);
   const [retorno, setRetorno] = useState<Array<{
-    aluno_id: number; aluno_name: string; aluno_phone: string;
+    cliente_id: number; cliente_name: string; cliente_phone: string;
     ultima_visita: string; dias_sem_visita: number; mensagem: string; whatsapp_link: string;
   }>>([]);
   const [erro, setErro] = useState("");
@@ -176,33 +186,39 @@ function Hoje() {
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           <div class="card" style={{ flex: 1, textAlign: "center" }}>
             <p class="font-mono" style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>{resumo.total}</p>
-            <p style={{ margin: 0, color: "#57534C", fontSize: 13 }}>aulas no dia</p>
+            <p style={{ margin: 0, color: "#57534C", fontSize: 13 }}>atendimentos</p>
           </div>
           <div class="card" style={{ flex: 1, textAlign: "center" }}>
             <p class="font-mono" style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>{formatBRL(resumo.receita)}</p>
-            <p style={{ margin: 0, color: "#57534C", fontSize: 13 }}>receita do dia</p>
+            <p style={{ margin: 0, color: "#57534C", fontSize: 13 }}>dinheiro no bolso</p>
           </div>
         </div>
       )}
 
-      <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Próximas aulas</h2>
+      <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Próximos atendimentos</h2>
       {resumo?.proximos.length === 0 && <p style={{ color: "#57534C" }}>Nada agendado neste dia.</p>}
       {resumo?.proximos.map((b) => {
         const pill = statusPill(b.status);
+        const anamnese = anamneseResumo(b);
         return (
           <div key={b.id} class="card" style={{ marginBottom: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-              <p style={{ margin: 0, fontWeight: 600 }}>{b.aluno_name}</p>
+              <p style={{ margin: 0, fontWeight: 600 }}>{b.cliente_name}</p>
               <span class="pill" style={{ background: pill.bg, color: pill.color }}>{pill.label}</span>
             </div>
             <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 14 }}>
-              {b.aula_name} com {b.professor_name}
+              {b.procedimento_name} com {b.profissional_name}
             </p>
             <p class="font-mono" style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
               {b.start_time} às {b.end_time} · {formatBRL(b.total)}
               {b.credito_origem !== "avulso" ? ` · ${b.credito_origem}` : ""}
             </p>
             <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>Código {b.identifier}</p>
+            {anamnese && (
+              <p style={{ margin: "8px 0 0", color: "#0D4F2F", background: "#E3F1EA", borderRadius: 8, padding: "8px 10px", fontSize: 13 }}>
+                Anamnese · {anamnese}
+              </p>
+            )}
             {b.sinal_status === "pendente" && (
               <p style={{ margin: "8px 0 0", color: "#78440A", background: "#FBF0D9", borderRadius: 8, padding: "8px 10px", fontSize: 14 }}>
                 Sinal de {formatBRL(b.sinal_valor)} aguardando confirmação.
@@ -257,7 +273,7 @@ function Hoje() {
       )}
       {fila.filter((f) => f.tipo === "confirmacao" && f.status === "pendente").map((f) => (
         <div key={f.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{f.aluno_name} — {f.identifier}</p>
+          <p style={{ margin: 0, fontWeight: 600 }}>{f.cliente_name} — {f.identifier}</p>
           <p style={{ margin: "6px 0", color: "#4A4640", fontSize: 14 }}>{f.mensagem}</p>
           <div style={{ display: "flex", gap: 8 }}>
             <a href={f.whatsapp_link} target="_blank" rel="noreferrer" class="btn-primary" style={{ textDecoration: "none", height: 44, flex: 1 }}>
@@ -276,7 +292,7 @@ function Hoje() {
       )}
       {fila.filter((f) => f.tipo === "lembrete" && f.status === "pendente").map((f) => (
         <div key={f.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{f.aluno_name} — {f.identifier}</p>
+          <p style={{ margin: 0, fontWeight: 600 }}>{f.cliente_name} — {f.identifier}</p>
           <p style={{ margin: "6px 0", color: "#4A4640", fontSize: 14 }}>{f.mensagem}</p>
           <div style={{ display: "flex", gap: 8 }}>
             <a href={f.whatsapp_link} target="_blank" rel="noreferrer" class="btn-primary" style={{ textDecoration: "none", height: 44, flex: 1 }}>
@@ -292,8 +308,8 @@ function Hoje() {
       <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Hora de voltar</h2>
       {retorno.length === 0 && <p style={{ color: "#57534C" }}>Ninguém sumido por aqui.</p>}
       {retorno.map((r) => (
-        <div key={r.aluno_id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{r.aluno_name}</p>
+        <div key={r.cliente_id} class="card" style={{ marginBottom: 12 }}>
+          <p style={{ margin: 0, fontWeight: 600 }}>{r.cliente_name}</p>
           <p style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>
             Última visita {formatDateInput(r.ultima_visita)} · {r.dias_sem_visita} dias sem aparecer
           </p>
@@ -307,22 +323,19 @@ function Hoje() {
   );
 }
 
-function AulasTab() {
-  const [aulas, setAulas] = useState<Aula[]>([]);
-  const [professores, setProfessores] = useState<Professor[]>([]);
-  const [produtos, setProdutos] = useState<Produto[]>([]);
+function ProcedimentosTab() {
+  const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
+  const [profissionais, setProfissionais] = useState<Profissional[]>([]);
   const [pacotes, setPacotes] = useState<Pacote[]>([]);
   const [erro, setErro] = useState("");
-  const [novaAula, setNovaAula] = useState({ name: "", description: "", duration: 60, price: 45, capacidade: 12 });
+  const [novo, setNovo] = useState({ name: "", description: "", duration: 60, price: 120 });
 
   async function carregar() {
     try {
-      const a = await api<{ aulas: Aula[] }>("GET", "/api/owner/aulas");
-      setAulas(a.aulas);
-      const p = await api<{ professores: Professor[] }>("GET", "/api/owner/professores");
-      setProfessores(p.professores);
-      const pr = await api<{ produtos: Produto[] }>("GET", "/api/owner/produtos");
-      setProdutos(pr.produtos);
+      const a = await api<{ procedimentos: Procedimento[] }>("GET", "/api/owner/procedimentos");
+      setProcedimentos(a.procedimentos);
+      const p = await api<{ profissionais: Profissional[] }>("GET", "/api/owner/profissionais");
+      setProfissionais(p.profissionais);
       const pc = await api<{ pacotes: Pacote[] }>("GET", "/api/owner/pacotes");
       setPacotes(pc.pacotes);
     } catch (e) {
@@ -332,11 +345,11 @@ function AulasTab() {
 
   useEffect(() => { carregar(); }, []);
 
-  async function criarAula() {
+  async function criar() {
     setErro("");
     try {
-      await api("POST", "/api/owner/aulas", { ...novaAula, color: "#12663D", category: "aula" });
-      setNovaAula({ name: "", description: "", duration: 60, price: 45, capacidade: 12 });
+      await api("POST", "/api/owner/procedimentos", { ...novo, color: "#12663D", category: "estetica" });
+      setNovo({ name: "", description: "", duration: 60, price: 120 });
       await carregar();
     } catch (e) {
       setErro((e as Error).message);
@@ -345,50 +358,46 @@ function AulasTab() {
 
   return (
     <div>
-      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Aulas e professores</h1>
+      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Procedimentos</h1>
       {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
 
-      <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Aulas</h2>
-      {aulas.map((a) => (
+      <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Lista</h2>
+      {procedimentos.map((a) => (
         <div key={a.id} class="card" style={{ marginBottom: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
             <p style={{ margin: 0, fontWeight: 600 }}>{a.name}</p>
             <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(a.price)}</p>
           </div>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-            {a.duration} min · até {a.capacidade} alunos
+            {a.duration} min
           </p>
         </div>
       ))}
       <div class="card" style={{ marginTop: 8 }}>
-        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Nova aula</p>
+        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo procedimento</p>
         <label class="label">Nome</label>
-        <input class="field" value={novaAula.name} onInput={(e) => setNovaAula({ ...novaAula, name: (e.target as HTMLInputElement).value })} />
+        <input class="field" value={novo.name} onInput={(e) => setNovo({ ...novo, name: (e.target as HTMLInputElement).value })} />
         <div style={{ marginTop: 12 }}>
           <label class="label">Descrição</label>
-          <input class="field" value={novaAula.description} onInput={(e) => setNovaAula({ ...novaAula, description: (e.target as HTMLInputElement).value })} />
+          <input class="field" value={novo.description} onInput={(e) => setNovo({ ...novo, description: (e.target as HTMLInputElement).value })} />
         </div>
         <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
           <div style={{ flex: 1 }}>
             <label class="label">Duração (min)</label>
-            <input class="field" type="number" value={novaAula.duration} onInput={(e) => setNovaAula({ ...novaAula, duration: Number((e.target as HTMLInputElement).value) })} />
+            <input class="field" type="number" value={novo.duration} onInput={(e) => setNovo({ ...novo, duration: Number((e.target as HTMLInputElement).value) })} />
           </div>
           <div style={{ flex: 1 }}>
             <label class="label">Preço (R$)</label>
-            <input class="field" type="number" value={novaAula.price} onInput={(e) => setNovaAula({ ...novaAula, price: Number((e.target as HTMLInputElement).value) })} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <label class="label">Vagas</label>
-            <input class="field" type="number" value={novaAula.capacidade} onInput={(e) => setNovaAula({ ...novaAula, capacidade: Number((e.target as HTMLInputElement).value) })} />
+            <input class="field" type="number" value={novo.price} onInput={(e) => setNovo({ ...novo, price: Number((e.target as HTMLInputElement).value) })} />
           </div>
         </div>
-        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novaAula.name} onClick={criarAula}>
-          Criar aula
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novo.name} onClick={criar}>
+          Criar procedimento
         </button>
       </div>
 
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Professores</h2>
-      {professores.map((p) => (
+      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Profissionais</h2>
+      {profissionais.map((p) => (
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
           <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
@@ -397,20 +406,7 @@ function AulasTab() {
         </div>
       ))}
 
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Produtos</h2>
-      {produtos.map((p) => (
-        <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.price)}</p>
-          </div>
-          <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
-            Estoque: {p.stock} {p.stock <= 3 ? "· estoque baixo" : ""}
-          </p>
-        </div>
-      ))}
-
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pacotes de aulas</h2>
+      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pacotes de sessões</h2>
       {pacotes.map((p) => (
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
@@ -418,7 +414,7 @@ function AulasTab() {
             <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.preco)}</p>
           </div>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-            {p.aulas_inclusas} aulas · válido por {p.validade_dias} dias
+            {p.sessoes_inclusas} sessões · válido por {p.validade_dias} dias
           </p>
         </div>
       ))}
@@ -426,17 +422,28 @@ function AulasTab() {
   );
 }
 
-function AlunosTab() {
-  const [alunos, setAlunos] = useState<Aluno[]>([]);
-  const [selecionado, setSelecionado] = useState<Aluno | null>(null);
-  const [pacotesAluno, setPacotesAluno] = useState<Array<{ pacote_nome: string; creditos_restantes: number; valido_ate: string }>>([]);
-  const [assinatura, setAssinatura] = useState<null | { aulas_mes: number; preco_mensal: number; inicio: string }>(null);
+function ClientesTab() {
+  const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [selecionado, setSelecionado] = useState<Cliente | null>(null);
+  const [ficha, setFicha] = useState<null | {
+    cliente: Cliente;
+    historico: Agendamento[];
+    pacotes: Array<{ pacote_nome: string; creditos_restantes: number; valido_ate: string }>;
+  }>(null);
+  const [anamnese, setAnamnese] = useState({
+    anamnese_alergias: "",
+    anamnese_acido_remedio: "",
+    anamnese_gestacao: "",
+    anamnese_procedimento_anterior: "",
+    anamnese_observacoes: "",
+  });
   const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
 
   async function carregar() {
     try {
-      const d = await api<{ alunos: Aluno[] }>("GET", "/api/owner/alunos");
-      setAlunos(d.alunos);
+      const d = await api<{ clientes: Cliente[] }>("GET", "/api/owner/clientes");
+      setClientes(d.clientes);
     } catch (e) {
       setErro((e as Error).message);
     }
@@ -444,13 +451,33 @@ function AlunosTab() {
 
   useEffect(() => { carregar(); }, []);
 
-  async function abrirAluno(a: Aluno) {
+  async function abrirCliente(a: Cliente) {
     setSelecionado(a);
+    setOk("");
     try {
-      const p = await api<{ pacotes: typeof pacotesAluno }>("GET", `/api/owner/alunos/${a.id}/pacotes`);
-      setPacotesAluno(p.pacotes);
-      const s = await api<{ assinatura: typeof assinatura }>("GET", `/api/owner/alunos/${a.id}/assinatura`);
-      setAssinatura(s.assinatura);
+      const f = await api<NonNullable<typeof ficha>>("GET", `/api/owner/clientes/${a.id}/ficha`);
+      setFicha(f);
+      setAnamnese({
+        anamnese_alergias: f.cliente.anamnese_alergias ?? "",
+        anamnese_acido_remedio: f.cliente.anamnese_acido_remedio ?? "",
+        anamnese_gestacao: f.cliente.anamnese_gestacao ?? "",
+        anamnese_procedimento_anterior: f.cliente.anamnese_procedimento_anterior ?? "",
+        anamnese_observacoes: f.cliente.anamnese_observacoes ?? "",
+      });
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function salvarAnamnese() {
+    if (!selecionado) return;
+    setErro("");
+    setOk("");
+    try {
+      const r = await api<{ cliente: Cliente }>("PUT", `/api/owner/clientes/${selecionado.id}/anamnese`, anamnese);
+      setOk("Anamnese salva.");
+      setSelecionado(r.cliente);
+      if (ficha) setFicha({ ...ficha, cliente: r.cliente });
     } catch (e) {
       setErro((e as Error).message);
     }
@@ -458,44 +485,75 @@ function AlunosTab() {
 
   return (
     <div>
-      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Alunos</h1>
-      <p style={{ color: "#57534C", margin: "0 0 16px" }}>Cliente voltando é o que mantém o estúdio cheio.</p>
+      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Clientes</h1>
+      <p style={{ color: "#57534C", margin: "0 0 16px" }}>Cliente voltando e avisada mantém a agenda cheia.</p>
       {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
-      {alunos.map((a) => (
+      {clientes.map((a) => (
         <button
           key={a.id}
           class="card"
           style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 12, cursor: "pointer" }}
-          onClick={() => abrirAluno(a)}
+          onClick={() => abrirCliente(a)}
         >
           <p style={{ margin: 0, fontWeight: 600 }}>{a.name}</p>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{a.phone}</p>
-          {a.assinante === 1 && <span class="pill" style={{ background: "#E3F1EA", color: "#0D4F2F", marginTop: 8 }}>Assinante</span>}
         </button>
       ))}
 
-      {selecionado && (
+      {selecionado && ficha && (
         <div class="card" style={{ marginTop: 16 }}>
           <p style={{ margin: 0, fontWeight: 700, fontSize: 18 }}>{selecionado.name}</p>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{selecionado.phone}</p>
+
+          <h3 style={{ fontSize: 16, margin: "16px 0 8px", color: "#0D4F2F" }}>Anamnese</h3>
+          {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 8, padding: 8, fontSize: 14 }}>{ok}</p>}
+          <label class="label">Alergias</label>
+          <input class="field" value={anamnese.anamnese_alergias} onInput={(e) => setAnamnese({ ...anamnese, anamnese_alergias: (e.target as HTMLInputElement).value })} />
+          <div style={{ marginTop: 12 }}>
+            <label class="label">Uso de ácido ou remédio na pele</label>
+            <input class="field" value={anamnese.anamnese_acido_remedio} onInput={(e) => setAnamnese({ ...anamnese, anamnese_acido_remedio: (e.target as HTMLInputElement).value })} />
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <label class="label">Gestação</label>
+            <input class="field" value={anamnese.anamnese_gestacao} onInput={(e) => setAnamnese({ ...anamnese, anamnese_gestacao: (e.target as HTMLInputElement).value })} />
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <label class="label">Procedimento anterior</label>
+            <input class="field" value={anamnese.anamnese_procedimento_anterior} onInput={(e) => setAnamnese({ ...anamnese, anamnese_procedimento_anterior: (e.target as HTMLInputElement).value })} />
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <label class="label">Observações</label>
+            <input class="field" value={anamnese.anamnese_observacoes} onInput={(e) => setAnamnese({ ...anamnese, anamnese_observacoes: (e.target as HTMLInputElement).value })} />
+          </div>
+          <button class="btn-primary" style={{ marginTop: 16 }} onClick={salvarAnamnese}>
+            Salvar anamnese
+          </button>
+
           <h3 style={{ fontSize: 16, margin: "16px 0 8px" }}>Pacotes</h3>
-          {pacotesAluno.length === 0 && <p style={{ color: "#57534C", fontSize: 14 }}>Nenhum pacote comprado.</p>}
-          {pacotesAluno.map((p, i) => (
+          {ficha.pacotes.length === 0 && <p style={{ color: "#57534C", fontSize: 14 }}>Nenhum pacote comprado.</p>}
+          {ficha.pacotes.map((p, i) => (
             <p key={i} style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>
-              {p.pacote_nome} · {p.creditos_restantes} créditos · válido até {formatDateInput(p.valido_ate)}
+              {p.pacote_nome} · {p.creditos_restantes} sessões · válido até {formatDateInput(p.valido_ate)}
             </p>
           ))}
-          <h3 style={{ fontSize: 16, margin: "16px 0 8px" }}>Assinatura</h3>
-          {assinatura ? (
-            <p style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>
-              {assinatura.aulas_mes === 0 ? "Ilimitada" : `${assinatura.aulas_mes} aulas/mês`} · {formatBRL(assinatura.preco_mensal)}/mês · desde {formatDateInput(assinatura.inicio)}
-            </p>
-          ) : (
-            <p style={{ color: "#57534C", fontSize: 14 }}>Sem assinatura ativa.</p>
-          )}
+
+          <h3 style={{ fontSize: 16, margin: "16px 0 8px" }}>Histórico</h3>
+          {ficha.historico.length === 0 && <p style={{ color: "#57534C", fontSize: 14 }}>Nenhum procedimento registrado.</p>}
+          {ficha.historico.map((h) => (
+            <div key={h.id} style={{ marginBottom: 10, paddingBottom: 10, borderBottom: "1px solid #E7E2D7" }}>
+              <p style={{ margin: 0, fontWeight: 600, fontSize: 14 }}>
+                {formatDateInput(h.scheduled_date)} · {h.procedimento_name}
+              </p>
+              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>
+                {h.profissional_name} · {h.status}
+                {h.produtos_usados ? ` · produtos: ${h.produtos_usados}` : ""}
+              </p>
+            </div>
+          ))}
+
           <button
             style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, padding: "12px 0 0", cursor: "pointer" }}
-            onClick={() => setSelecionado(null)}
+            onClick={() => { setSelecionado(null); setFicha(null); }}
           >
             Fechar
           </button>
@@ -509,14 +567,14 @@ function CaixaTab() {
   const [data, setData] = useState(hojeISO());
   const [caixa, setCaixa] = useState<null | {
     total: number; por_forma: Record<string, number>;
-    comissao_por_professor: Array<{ professor_id: number; professor_name: string; comissao: number; atendimentos: number }>;
-    aulas: number; produtos: number; sinais: number;
+    comissao_por_profissional: Array<{ profissional_id: number; profissional_name: string; comissao: number; atendimentos: number }>;
+    atendimentos: number; sinais: number;
   }>(null);
   const [erro, setErro] = useState("");
 
   async function carregar(d: string) {
     try {
-      const c = await api<typeof caixa>("GET", `/api/owner/caixa?data=${d}`);
+      const c = await api<NonNullable<typeof caixa>>("GET", `/api/owner/caixa?data=${d}`);
       setCaixa(c);
     } catch (e) {
       setErro((e as Error).message);
@@ -543,7 +601,7 @@ function CaixaTab() {
           <div class="card" style={{ textAlign: "center", marginBottom: 12 }}>
             <p class="font-mono" style={{ margin: 0, fontSize: 32, fontWeight: 700 }}>{formatBRL(caixa.total)}</p>
             <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>
-              {caixa.aulas} aulas · {caixa.produtos} produtos vendidos
+              {caixa.atendimentos} {caixa.atendimentos === 1 ? "atendimento" : "atendimentos"}
             </p>
           </div>
           <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Por forma de pagamento</h2>
@@ -559,11 +617,11 @@ function CaixaTab() {
               <span class="font-mono" style={{ fontWeight: 700 }}>{formatBRL(caixa.sinais)}</span>
             </div>
           )}
-          <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Comissão por professor</h2>
-          {caixa.comissao_por_professor.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma comissão neste dia.</p>}
-          {caixa.comissao_por_professor.map((c) => (
-            <div key={c.professor_id} class="card" style={{ marginBottom: 8, display: "flex", justifyContent: "space-between" }}>
-              <span>{c.professor_name} · {c.atendimentos} {c.atendimentos === 1 ? "aula" : "aulas"}</span>
+          <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Comissão por profissional</h2>
+          {caixa.comissao_por_profissional.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma comissão neste dia.</p>}
+          {caixa.comissao_por_profissional.map((c) => (
+            <div key={c.profissional_id} class="card" style={{ marginBottom: 8, display: "flex", justifyContent: "space-between" }}>
+              <span>{c.profissional_name} · {c.atendimentos} {c.atendimentos === 1 ? "atendimento" : "atendimentos"}</span>
               <span class="font-mono" style={{ fontWeight: 700 }}>{formatBRL(c.comissao)}</span>
             </div>
           ))}
