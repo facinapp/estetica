@@ -15,7 +15,7 @@ database_id = "f9a0517a-3a26-4524-8666-f3faa1ef44f8"
 [vars]
 FACIN_TENANT_ID = "default"
 FACIN_SHOP_NAME = "Estética Piloto"
-# Cloudflare Access (Zero Trust) — aplicação da estética AINDA NÃO EXISTE.
+# Cloudflare Access (Zero Trust) — aplicação da estética ativa.
 # Será criada depois do deploy do staging (time facin, destinos
 # /api/owner/* + /painel*, Google + One-time PIN). Até lá, o placeholder
 # abaixo conta como "Access não configurado" (ver lib/access.ts e
