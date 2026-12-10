@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Auth da conta:** cadastro e login criam `owner_auth` com `jwt_secret` e
+  assinam o token só com esse segredo (sem segredo derivado do e-mail). O
+  painel envia `x-facin-tenant` e o middleware lê o tenant do JWT quando o
+  header falta — o token passa a validar na guarda do dono logo após o
+  cadastro.
+- **Carregamento:** telas do painel e páginas públicas mostram erro em
+  português com "Tentar de novo" em vez de spinner infinito.
+- **Painel:** criação de procedimentos e agendamentos com feedback visível;
+  lista com editar/desativar (procedimentos) e confirmar/concluir/cancelar
+  (agendamentos).
+- **Público:** vitrine e agenda isoladas por tenant; confirmação valida o
+  item no tenant; após reservar dá para ver e cancelar o agendamento.
+- **Desempenho:** disponibilidade e "Hora de voltar" deixam de fazer N+1.
+- **Formulário:** PIN mascarado; erro da aba Conta não aparece na aba PIN
+  (e vice-versa); textos de resumo sem travessão; placeholder com acento.
+- **HTTP do painel:** timeout de 12s com AbortController; mensagem
+  "A requisição demorou demais. Tente de novo." em AbortError.
+- **Cadastros do painel:** profissionais, pacotes e produtos com criar/editar
+  (e ativar/desativar em pacotes, onde a API tem `ativo`).
+
 ## 0.7.1 - 2026-11-17
 
 - Fix upcoming schedule windows so fractional-second start times exclude classes

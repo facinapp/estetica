@@ -1,6 +1,7 @@
 /** Configurações da clínica — horários, antecedência, lembretes e sinal. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
+import { LoadState } from "./load-state";
 
 interface DiaHorario {
   aberto: boolean;
@@ -28,34 +29,57 @@ export function SettingsView() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
-  const [carregando, setCarregando] = useState(false);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
 
-  useEffect(() => {
-    api<Settings>("GET", "/api/settings")
-      .then(setSettings)
-      .catch((e) => setErro(e.message));
-  }, []);
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const s = await api<Settings>("GET", "/api/settings");
+      setSettings(s);
+    } catch (e) {
+      setSettings(null);
+      setErro((e as Error).message || "Não foi possível carregar as configurações.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, []);
 
   async function salvar() {
     if (!settings) return;
     setErro("");
     setOk("");
-    setCarregando(true);
+    setSalvando(true);
     try {
       await api("PUT", "/api/settings", settings);
       setOk("Configurações salvas.");
     } catch (e) {
       setErro((e as Error).message);
     } finally {
-      setCarregando(false);
+      setSalvando(false);
     }
   }
 
-  if (!settings) return <p style={{ color: "#57534C" }}>Carregando...</p>;
+  if (carregando || erro || !settings) {
+    return (
+      <div>
+        <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Ajustes</h1>
+        <LoadState carregando={carregando} erro={erro} onRetry={carregar} />
+      </div>
+    );
+  }
 
   return (
     <div>
-      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
+      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Ajustes</h1>
+      {erro && (
+        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+          {erro}
+        </p>
+      )}
       {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
 
       <h3 style={{ fontSize: 18, margin: "8px 0 12px" }}>A clínica</h3>
@@ -185,8 +209,8 @@ export function SettingsView() {
         </div>
       )}
 
-      <button class="btn-primary" style={{ marginTop: 24 }} disabled={carregando} onClick={salvar}>
-        {carregando ? "Salvando..." : "Salvar configurações"}
+      <button class="btn-primary" type="button" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
+        {salvando ? "Salvando..." : "Salvar configurações"}
       </button>
     </div>
   );

@@ -5,7 +5,8 @@ import { Hono } from "hono";
 import { get, run } from "../db.ts";
 import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
 import { verifyAccessRequest } from "../lib/access.ts";
-import { signOwnerToken, hashPin, verifyPin } from "../lib/owner-crypto.ts";
+import { hashPin, verifyPin } from "../lib/owner-crypto.ts";
+import { ensureOwnerAuth, issueOwnerToken } from "../lib/auth.ts";
 import { seedTenant } from "../seed.ts";
 import { getSettings } from "../lib/settings.ts";
 
@@ -20,22 +21,13 @@ const TENANT_TABLES = [
   "configuracoes", "owner_auth",
 ];
 
-async function tenantSecret(tenant: string): Promise<string> {
-  const row = await get<{ jwt_secret: string }>(
-    "SELECT jwt_secret FROM owner_auth WHERE tenant_id = ?", [tenant],
-  ).catch(() => null);
-  if (row?.jwt_secret) return row.jwt_secret;
-  const secret = crypto.randomUUID() + crypto.randomUUID();
-  await run(
-    "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, '', ?)",
-    [tenant, secret],
-  );
-  return secret;
-}
-
-async function issueToken(tenant: string, _email: string): Promise<string> {
-  const secret = await tenantSecret(tenant);
-  return signOwnerToken(secret, tenant, 24 * 60 * 60);
+/** Token da conta: garante owner_auth e assina só com o jwt_secret da linha. */
+async function issueToken(
+  c: { env?: Record<string, unknown> },
+  tenant: string,
+): Promise<string> {
+  await ensureOwnerAuth(tenant);
+  return issueOwnerToken(c, tenant);
 }
 
 function parseGoogleIdToken(idToken: string): { sub?: string; email?: string; name?: string } | null {
@@ -80,6 +72,10 @@ async function findOrCreateTenantForEmail(
     "INSERT INTO tenant_contas (tenant_id, email, nome, senha_hash, google_sub) VALUES (?, ?, ?, '', ?)",
     [candidate, email, nomeClinica, googleSub ?? ""],
   );
+  await run(
+    "INSERT OR IGNORE INTO configuracoes (tenant_id, nome, whatsapp) VALUES (?, ?, '')",
+    [candidate, nomeClinica],
+  );
   await seedTenant(candidate);
   return { tenant: candidate, created: true };
 }
@@ -101,7 +97,7 @@ authRoutes.post("/api/auth/cadastro", async (c) => {
   const { tenant } = await findOrCreateTenantForEmail(email, nomeClinica);
   const senhaHash = await hashPin(senha);
   await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ?", [senhaHash, email]);
-  const token = await issueToken(tenant, email);
+  const token = await issueToken(c, tenant);
   return c.json({ ok: true, token, tenant }, 201);
 });
 
@@ -117,7 +113,7 @@ authRoutes.post("/api/auth/login", async (c) => {
   if (!(await verifyPin(senha, conta.senha_hash))) {
     return c.json({ error: "E-mail ou senha incorretos." }, 401);
   }
-  const token = await issueToken(conta.tenant_id, email);
+  const token = await issueToken(c, conta.tenant_id);
   return c.json({ ok: true, token, tenant: conta.tenant_id });
 });
 
@@ -129,12 +125,12 @@ authRoutes.post("/api/auth/google", async (c) => {
     "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ?", [claims.sub],
   ).catch(() => null);
   if (bySub) {
-    const token = await issueToken(bySub.tenant_id, bySub.email);
+    const token = await issueToken(c, bySub.tenant_id);
     return c.json({ ok: true, token, tenant: bySub.tenant_id });
   }
   const nomeClinica = String(body?.nome_clinica ?? body?.nome_estudio ?? claims.name ?? "Minha clínica").trim();
   const { tenant, created } = await findOrCreateTenantForEmail(claims.email, nomeClinica, claims.sub);
-  const token = await issueToken(tenant, claims.email);
+  const token = await issueToken(c, tenant);
   return c.json({ ok: true, token, tenant, created }, created ? 201 : 200);
 });
 
@@ -142,7 +138,7 @@ authRoutes.post("/api/auth/access/token", async (c) => {
   const access = await verifyAccessRequest(c);
   if (!access) return c.json({ error: "Login do Access inválido." }, 401);
   const { tenant } = await findOrCreateTenantForEmail(access.email, "Minha clínica");
-  const token = await issueToken(tenant, access.email);
+  const token = await issueToken(c, tenant);
   return c.json({ ok: true, token, tenant });
 });
 
@@ -152,7 +148,7 @@ authRoutes.post("/api/auth/access/cadastro", async (c) => {
   const body = await c.req.json().catch(() => null) as { nome_estudio?: string; nome_clinica?: string } | null;
   const nomeClinica = String(body?.nome_clinica ?? body?.nome_estudio ?? "Minha clínica").trim();
   const { tenant, created } = await findOrCreateTenantForEmail(access.email, nomeClinica);
-  const token = await issueToken(tenant, access.email);
+  const token = await issueToken(c, tenant);
   return c.json({ ok: true, token, tenant, created }, created ? 201 : 200);
 });
 

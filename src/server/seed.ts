@@ -172,6 +172,15 @@ export async function seedTenant(tenant: string): Promise<void> {
     "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, '', '')",
     [tenant],
   );
+  const tenantRow = await get<{ nome: string; whatsapp: string }>(
+    "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?",
+    [tenant],
+  );
+  await run(
+    `INSERT OR IGNORE INTO configuracoes (tenant_id, nome, whatsapp)
+     VALUES (?, ?, ?)`,
+    [tenant, tenantRow?.nome ?? "", tenantRow?.whatsapp ?? ""],
+  );
 }
 
 export async function listProfissionais(tenant: string): Promise<unknown[]> {

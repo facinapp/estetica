@@ -12,26 +12,39 @@ export function Vitrine() {
   const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
   const [profissionais, setProfissionais] = useState<Profissional[]>([]);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
+  async function carregar() {
+    if (!slug) {
+      setErro("Clínica não encontrada.");
+      setCarregando(false);
+      return;
+    }
+    setErro("");
+    setCarregando(true);
     const qs = `?tenant=${encodeURIComponent(slug)}`;
-    api<{ nome: string }>("GET", `/api/public/loja${qs}`)
-      .then((d) => setNome(d.nome || slug))
-      .catch(() => setNome(slug));
-    api<{ procedimentos: Procedimento[] }>("GET", `/api/public/procedimentos${qs}`)
-      .then((d) => setProcedimentos(d.procedimentos))
-      .catch((e) => setErro(e.message));
-    api<{ profissionais: Profissional[] }>("GET", `/api/public/profissionais${qs}`)
-      .then((d) => setProfissionais(d.profissionais))
-      .catch(() => {});
-  }, [slug]);
+    try {
+      const loja = await api<{ nome: string; tenant: string }>("GET", `/api/public/loja${qs}`);
+      setNome(loja.nome || slug);
+      const procs = await api<{ procedimentos: Procedimento[] }>("GET", `/api/public/procedimentos${qs}`);
+      setProcedimentos(procs.procedimentos);
+      const profs = await api<{ profissionais: Profissional[] }>("GET", `/api/public/profissionais${qs}`);
+      setProfissionais(profs.profissionais);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar a clínica.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, [slug]);
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
       <header style={{ padding: "24px 0 8px" }}>
         <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
         <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>
-          {nome || "Clínica"}
+          {nome || (carregando ? "..." : "Clínica")}
         </h1>
         <p style={{ margin: 0, color: "#4A4640", fontSize: 17 }}>
           Escolha o procedimento, a profissional e o horário. Sem aplicativo, sem cadastro.
@@ -42,10 +55,18 @@ export function Vitrine() {
         Agendar procedimento
       </a>
 
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && (
+        <div>
+          <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+            {erro}
+          </p>
+          <button class="btn-secondary" type="button" onClick={carregar}>Tentar de novo</button>
+        </div>
+      )}
+      {carregando && !erro && <p style={{ color: "#57534C" }}>Carregando...</p>}
 
       <h2 style={{ fontSize: 20, margin: "28px 0 12px" }}>Procedimentos</h2>
-      {procedimentos.length === 0 && <p style={{ color: "#57534C" }}>Nenhum procedimento cadastrado ainda.</p>}
+      {!carregando && !erro && procedimentos.length === 0 && <p style={{ color: "#57534C" }}>Nenhum procedimento cadastrado ainda.</p>}
       {procedimentos.map((p) => (
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
