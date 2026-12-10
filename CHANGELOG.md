@@ -16,7 +16,11 @@
   item no tenant; após reservar dá para ver e cancelar o agendamento.
 - **Desempenho:** disponibilidade e "Hora de voltar" deixam de fazer N+1.
 - **Formulário:** PIN mascarado; erro da aba Conta não aparece na aba PIN
-  (e vice-versa); textos de resumo sem travessão.
+  (e vice-versa); textos de resumo sem travessão; placeholder com acento.
+- **HTTP do painel:** timeout de 12s com AbortController; mensagem
+  "A requisição demorou demais. Tente de novo." em AbortError.
+- **Cadastros do painel:** profissionais, pacotes e produtos com criar/editar
+  (e ativar/desativar em pacotes, onde a API tem `ativo`).
 
 ## 0.7.1 - 2026-11-17
 

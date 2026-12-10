@@ -142,6 +142,64 @@ test("fluxo: público do tenant lista só itens dele; confirmação valida tenan
   assert.equal(listaB.body.agendamentos.length, 0);
 });
 
+test("fluxo: painel cria e edita profissionais, pacotes e produtos", async () => {
+  const { req } = setup();
+  const cad = await req("/api/auth/cadastro", {
+    method: "POST",
+    body: JSON.stringify({ email: "crud@clinica.com", senha: "senha123", nome_clinica: "CRUD Clínica" }),
+  });
+  const { token, tenant } = cad.body;
+  const h = auth(token, tenant);
+
+  const prof = await req("/api/owner/profissionais", {
+    method: "POST",
+    body: JSON.stringify({ name: "Nova Prof", title: "Esteticista", comissao_percent: 25 }),
+  }, h);
+  assert.equal(prof.res.status, 201, JSON.stringify(prof.body));
+  const profId = prof.body.id as number;
+  const profEdit = await req(`/api/owner/profissionais/${profId}`, {
+    method: "PUT",
+    body: JSON.stringify({ name: "Nova Prof Editada", title: "Sobrancelha", comissao_percent: 28 }),
+  }, h);
+  assert.equal(profEdit.res.status, 200);
+  const profs = await req("/api/owner/profissionais", undefined, h);
+  assert.ok(profs.body.profissionais.some((p: any) => p.id === profId && p.name === "Nova Prof Editada"));
+
+  const pacote = await req("/api/owner/pacotes", {
+    method: "POST",
+    body: JSON.stringify({ nome: "Pacote teste", sessoes_inclusas: 3, preco: 300, validade_dias: 45, ativo: 1 }),
+  }, h);
+  assert.equal(pacote.res.status, 201, JSON.stringify(pacote.body));
+  const pacoteId = pacote.body.id as number;
+  await req(`/api/owner/pacotes/${pacoteId}`, {
+    method: "PUT",
+    body: JSON.stringify({ nome: "Pacote editado", preco: 320 }),
+  }, h);
+  await req(`/api/owner/pacotes/${pacoteId}`, {
+    method: "PUT",
+    body: JSON.stringify({ ativo: 0 }),
+  }, h);
+  const pacotes = await req("/api/owner/pacotes", undefined, h);
+  const pRow = pacotes.body.pacotes.find((p: any) => p.id === pacoteId);
+  assert.equal(pRow.nome, "Pacote editado");
+  assert.equal(pRow.ativo, 0);
+  const publico = await req(`/api/public/pacotes?tenant=${tenant}`);
+  assert.ok(!publico.body.pacotes.some((p: any) => p.id === pacoteId));
+
+  const produto = await req("/api/owner/produtos", {
+    method: "POST",
+    body: JSON.stringify({ name: "Creme teste", brand: "Casa", category: "rosto", price: 50, cost: 20, stock: 8 }),
+  }, h);
+  assert.equal(produto.res.status, 201, JSON.stringify(produto.body));
+  const produtoId = produto.body.id as number;
+  await req(`/api/owner/produtos/${produtoId}`, {
+    method: "PUT",
+    body: JSON.stringify({ name: "Creme editado", stock: 5 }),
+  }, h);
+  const produtos = await req("/api/owner/produtos", undefined, h);
+  assert.ok(produtos.body.produtos.some((p: any) => p.id === produtoId && p.name === "Creme editado" && p.stock === 5));
+});
+
 test("fluxo: painel cria agendamento e lista com ações de status", async () => {
   const { req } = setup();
   const cad = await req("/api/auth/cadastro", {

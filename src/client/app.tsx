@@ -426,6 +426,12 @@ function ProcedimentosTab() {
   const [carregando, setCarregando] = useState(true);
   const [novo, setNovo] = useState({ name: "", description: "", duration: 60, price: 120 });
   const [editando, setEditando] = useState<Procedimento | null>(null);
+  const [novaProf, setNovaProf] = useState({ name: "", title: "", comissao_percent: 30 });
+  const [editandoProf, setEditandoProf] = useState<Profissional | null>(null);
+  const [novoPacote, setNovoPacote] = useState({ nome: "", sessoes_inclusas: 4, preco: 400, validade_dias: 60 });
+  const [editandoPacote, setEditandoPacote] = useState<Pacote | null>(null);
+  const [novoProduto, setNovoProduto] = useState({ name: "", brand: "", category: "", price: 0, cost: 0, stock: 0 });
+  const [editandoProduto, setEditandoProduto] = useState<Produto | null>(null);
 
   async function carregar() {
     setErro("");
@@ -447,6 +453,13 @@ function ProcedimentosTab() {
   }
 
   useEffect(() => { carregar(); }, []);
+
+  function limparEdicoes() {
+    setEditando(null);
+    setEditandoProf(null);
+    setEditandoPacote(null);
+    setEditandoProduto(null);
+  }
 
   async function criar() {
     setErro("");
@@ -473,7 +486,7 @@ function ProcedimentosTab() {
         price: editando.price,
       });
       setOk("Procedimento atualizado.");
-      setEditando(null);
+      limparEdicoes();
       await carregar();
     } catch (e) {
       setErro((e as Error).message);
@@ -498,6 +511,131 @@ function ProcedimentosTab() {
     try {
       await api("PUT", `/api/owner/procedimentos/${id}`, { ativo: 1 });
       setOk("Procedimento reativado.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function criarProfissional() {
+    setErro("");
+    setOk("");
+    try {
+      await api("POST", "/api/owner/profissionais", {
+        ...novaProf,
+        email: "",
+        color: "#12663D",
+      });
+      setOk("Profissional criada.");
+      setNovaProf({ name: "", title: "", comissao_percent: 30 });
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function salvarProfissional() {
+    if (!editandoProf) return;
+    setErro("");
+    setOk("");
+    try {
+      await api("PUT", `/api/owner/profissionais/${editandoProf.id}`, {
+        name: editandoProf.name,
+        title: editandoProf.title ?? "",
+        comissao_percent: editandoProf.comissao_percent ?? 0,
+      });
+      setOk("Profissional atualizada.");
+      limparEdicoes();
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function criarPacote() {
+    setErro("");
+    setOk("");
+    try {
+      await api("POST", "/api/owner/pacotes", { ...novoPacote, ativo: 1 });
+      setOk("Pacote criado.");
+      setNovoPacote({ nome: "", sessoes_inclusas: 4, preco: 400, validade_dias: 60 });
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function salvarPacote() {
+    if (!editandoPacote) return;
+    setErro("");
+    setOk("");
+    try {
+      await api("PUT", `/api/owner/pacotes/${editandoPacote.id}`, {
+        nome: editandoPacote.nome,
+        sessoes_inclusas: editandoPacote.sessoes_inclusas,
+        preco: editandoPacote.preco,
+        validade_dias: editandoPacote.validade_dias,
+      });
+      setOk("Pacote atualizado.");
+      limparEdicoes();
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function desativarPacote(id: number) {
+    setErro("");
+    setOk("");
+    try {
+      await api("PUT", `/api/owner/pacotes/${id}`, { ativo: 0 });
+      setOk("Pacote desativado.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function reativarPacote(id: number) {
+    setErro("");
+    setOk("");
+    try {
+      await api("PUT", `/api/owner/pacotes/${id}`, { ativo: 1 });
+      setOk("Pacote reativado.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function criarProduto() {
+    setErro("");
+    setOk("");
+    try {
+      await api("POST", "/api/owner/produtos", { ...novoProduto });
+      setOk("Produto criado.");
+      setNovoProduto({ name: "", brand: "", category: "", price: 0, cost: 0, stock: 0 });
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function salvarProduto() {
+    if (!editandoProduto) return;
+    setErro("");
+    setOk("");
+    try {
+      await api("PUT", `/api/owner/produtos/${editandoProduto.id}`, {
+        name: editandoProduto.name,
+        brand: editandoProduto.brand,
+        category: editandoProduto.category,
+        price: editandoProduto.price,
+        cost: editandoProduto.cost,
+        stock: editandoProduto.stock,
+      });
+      setOk("Produto atualizado.");
+      limparEdicoes();
       await carregar();
     } catch (e) {
       setErro((e as Error).message);
@@ -549,7 +687,7 @@ function ProcedimentosTab() {
                     {a.duration} min{(a.ativo ?? 1) === 0 ? " · desativado" : ""}
                   </p>
                   <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                    <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => setEditando(a)}>Editar</button>
+                    <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => { limparEdicoes(); setEditando(a); }}>Editar</button>
                     {(a.ativo ?? 1) === 1 ? (
                       <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => desativar(a.id)}>Desativar</button>
                     ) : (
@@ -587,40 +725,210 @@ function ProcedimentosTab() {
           {profissionais.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma profissional cadastrada.</p>}
           {profissionais.map((p) => (
             <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-              <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
-              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-                {p.title}{p.comissao_percent ? ` · comissão ${p.comissao_percent}%` : ""}
-              </p>
+              {editandoProf?.id === p.id ? (
+                <div>
+                  <label class="label">Nome</label>
+                  <input class="field" value={editandoProf.name} onInput={(e) => setEditandoProf({ ...editandoProf, name: (e.target as HTMLInputElement).value })} />
+                  <div style={{ marginTop: 12 }}>
+                    <label class="label">Função</label>
+                    <input class="field" value={editandoProf.title ?? ""} onInput={(e) => setEditandoProf({ ...editandoProf, title: (e.target as HTMLInputElement).value })} />
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <label class="label">Comissão (%)</label>
+                    <input class="field" type="number" value={editandoProf.comissao_percent ?? 0} onInput={(e) => setEditandoProf({ ...editandoProf, comissao_percent: Number((e.target as HTMLInputElement).value) })} />
+                  </div>
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <button class="btn-primary" type="button" style={{ flex: 1, height: 44 }} onClick={salvarProfissional}>Salvar</button>
+                    <button class="btn-secondary" type="button" style={{ flex: 1, height: 44 }} onClick={() => setEditandoProf(null)}>Cancelar</button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
+                  <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
+                    {p.title}{p.comissao_percent ? ` · comissão ${p.comissao_percent}%` : ""}
+                  </p>
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => { limparEdicoes(); setEditandoProf(p); }}>Editar</button>
+                  </div>
+                </>
+              )}
             </div>
           ))}
+          <div class="card" style={{ marginTop: 8 }}>
+            <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Nova profissional</p>
+            <label class="label">Nome</label>
+            <input class="field" placeholder="Ex.: Juliana Castro" value={novaProf.name} onInput={(e) => setNovaProf({ ...novaProf, name: (e.target as HTMLInputElement).value })} />
+            <div style={{ marginTop: 12 }}>
+              <label class="label">Função</label>
+              <input class="field" placeholder="Ex.: Esteticista" value={novaProf.title} onInput={(e) => setNovaProf({ ...novaProf, title: (e.target as HTMLInputElement).value })} />
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <label class="label">Comissão (%)</label>
+              <input class="field" type="number" value={novaProf.comissao_percent} onInput={(e) => setNovaProf({ ...novaProf, comissao_percent: Number((e.target as HTMLInputElement).value) })} />
+            </div>
+            <button class="btn-primary" type="button" style={{ marginTop: 16 }} disabled={!novaProf.name} onClick={criarProfissional}>
+              Criar profissional
+            </button>
+          </div>
 
           <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pacotes de sessões</h2>
           {pacotes.length === 0 && <p style={{ color: "#57534C" }}>Nenhum pacote cadastrado.</p>}
           {pacotes.map((p) => (
-            <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                <p style={{ margin: 0, fontWeight: 600 }}>{p.nome}</p>
-                <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.preco)}</p>
-              </div>
-              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-                {p.sessoes_inclusas} sessões · válido por {p.validade_dias} dias
-              </p>
+            <div key={p.id} class="card" style={{ marginBottom: 12, opacity: p.ativo === 1 ? 1 : 0.65 }}>
+              {editandoPacote?.id === p.id ? (
+                <div>
+                  <label class="label">Nome</label>
+                  <input class="field" value={editandoPacote.nome} onInput={(e) => setEditandoPacote({ ...editandoPacote, nome: (e.target as HTMLInputElement).value })} />
+                  <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <label class="label">Sessões</label>
+                      <input class="field" type="number" value={editandoPacote.sessoes_inclusas} onInput={(e) => setEditandoPacote({ ...editandoPacote, sessoes_inclusas: Number((e.target as HTMLInputElement).value) })} />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label class="label">Preço (R$)</label>
+                      <input class="field" type="number" value={editandoPacote.preco} onInput={(e) => setEditandoPacote({ ...editandoPacote, preco: Number((e.target as HTMLInputElement).value) })} />
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <label class="label">Validade (dias)</label>
+                    <input class="field" type="number" value={editandoPacote.validade_dias} onInput={(e) => setEditandoPacote({ ...editandoPacote, validade_dias: Number((e.target as HTMLInputElement).value) })} />
+                  </div>
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <button class="btn-primary" type="button" style={{ flex: 1, height: 44 }} onClick={salvarPacote}>Salvar</button>
+                    <button class="btn-secondary" type="button" style={{ flex: 1, height: 44 }} onClick={() => setEditandoPacote(null)}>Cancelar</button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <p style={{ margin: 0, fontWeight: 600 }}>{p.nome}</p>
+                    <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.preco)}</p>
+                  </div>
+                  <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
+                    {p.sessoes_inclusas} sessões · válido por {p.validade_dias} dias{p.ativo === 0 ? " · desativado" : ""}
+                  </p>
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => { limparEdicoes(); setEditandoPacote(p); }}>Editar</button>
+                    {p.ativo === 1 ? (
+                      <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => desativarPacote(p.id)}>Desativar</button>
+                    ) : (
+                      <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => reativarPacote(p.id)}>Reativar</button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           ))}
+          <div class="card" style={{ marginTop: 8 }}>
+            <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo pacote</p>
+            <label class="label">Nome</label>
+            <input class="field" placeholder="Ex.: Pacote 4 limpezas" value={novoPacote.nome} onInput={(e) => setNovoPacote({ ...novoPacote, nome: (e.target as HTMLInputElement).value })} />
+            <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+              <div style={{ flex: 1 }}>
+                <label class="label">Sessões</label>
+                <input class="field" type="number" value={novoPacote.sessoes_inclusas} onInput={(e) => setNovoPacote({ ...novoPacote, sessoes_inclusas: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label class="label">Preço (R$)</label>
+                <input class="field" type="number" value={novoPacote.preco} onInput={(e) => setNovoPacote({ ...novoPacote, preco: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <label class="label">Validade (dias)</label>
+              <input class="field" type="number" value={novoPacote.validade_dias} onInput={(e) => setNovoPacote({ ...novoPacote, validade_dias: Number((e.target as HTMLInputElement).value) })} />
+            </div>
+            <button class="btn-primary" type="button" style={{ marginTop: 16 }} disabled={!novoPacote.nome} onClick={criarPacote}>
+              Criar pacote
+            </button>
+          </div>
 
           <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Produtos</h2>
           {produtos.length === 0 && <p style={{ color: "#57534C" }}>Nenhum produto cadastrado.</p>}
           {produtos.map((p) => (
             <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
-                <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.price)}</p>
-              </div>
-              <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
-                Estoque: {p.stock} {p.stock <= 3 ? "· estoque baixo" : ""}
-              </p>
+              {editandoProduto?.id === p.id ? (
+                <div>
+                  <label class="label">Nome</label>
+                  <input class="field" value={editandoProduto.name} onInput={(e) => setEditandoProduto({ ...editandoProduto, name: (e.target as HTMLInputElement).value })} />
+                  <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <label class="label">Marca</label>
+                      <input class="field" value={editandoProduto.brand} onInput={(e) => setEditandoProduto({ ...editandoProduto, brand: (e.target as HTMLInputElement).value })} />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label class="label">Categoria</label>
+                      <input class="field" value={editandoProduto.category} onInput={(e) => setEditandoProduto({ ...editandoProduto, category: (e.target as HTMLInputElement).value })} />
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <label class="label">Preço (R$)</label>
+                      <input class="field" type="number" value={editandoProduto.price} onInput={(e) => setEditandoProduto({ ...editandoProduto, price: Number((e.target as HTMLInputElement).value) })} />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label class="label">Custo (R$)</label>
+                      <input class="field" type="number" value={editandoProduto.cost} onInput={(e) => setEditandoProduto({ ...editandoProduto, cost: Number((e.target as HTMLInputElement).value) })} />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label class="label">Estoque</label>
+                      <input class="field" type="number" value={editandoProduto.stock} onInput={(e) => setEditandoProduto({ ...editandoProduto, stock: Number((e.target as HTMLInputElement).value) })} />
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <button class="btn-primary" type="button" style={{ flex: 1, height: 44 }} onClick={salvarProduto}>Salvar</button>
+                    <button class="btn-secondary" type="button" style={{ flex: 1, height: 44 }} onClick={() => setEditandoProduto(null)}>Cancelar</button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
+                    <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.price)}</p>
+                  </div>
+                  <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
+                    Estoque: {p.stock} {p.stock <= 3 ? "· estoque baixo" : ""}
+                    {p.brand ? ` · ${p.brand}` : ""}
+                  </p>
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => { limparEdicoes(); setEditandoProduto(p); }}>Editar</button>
+                  </div>
+                </>
+              )}
             </div>
           ))}
+          <div class="card" style={{ marginTop: 8 }}>
+            <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo produto</p>
+            <label class="label">Nome</label>
+            <input class="field" placeholder="Ex.: Sérum vitamina C" value={novoProduto.name} onInput={(e) => setNovoProduto({ ...novoProduto, name: (e.target as HTMLInputElement).value })} />
+            <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+              <div style={{ flex: 1 }}>
+                <label class="label">Marca</label>
+                <input class="field" placeholder="Marca" value={novoProduto.brand} onInput={(e) => setNovoProduto({ ...novoProduto, brand: (e.target as HTMLInputElement).value })} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label class="label">Categoria</label>
+                <input class="field" placeholder="Ex.: rosto" value={novoProduto.category} onInput={(e) => setNovoProduto({ ...novoProduto, category: (e.target as HTMLInputElement).value })} />
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+              <div style={{ flex: 1 }}>
+                <label class="label">Preço (R$)</label>
+                <input class="field" type="number" value={novoProduto.price} onInput={(e) => setNovoProduto({ ...novoProduto, price: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label class="label">Custo (R$)</label>
+                <input class="field" type="number" value={novoProduto.cost} onInput={(e) => setNovoProduto({ ...novoProduto, cost: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label class="label">Estoque</label>
+                <input class="field" type="number" value={novoProduto.stock} onInput={(e) => setNovoProduto({ ...novoProduto, stock: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+            </div>
+            <button class="btn-primary" type="button" style={{ marginTop: 16 }} disabled={!novoProduto.name} onClick={criarProduto}>
+              Criar produto
+            </button>
+          </div>
         </>
       )}
     </div>
