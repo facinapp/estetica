@@ -45,7 +45,8 @@ publicRoutes.get("/api/public/procedimentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const rows = await query(
-    "SELECT id, name, description, duration, price, color, category FROM procedimentos WHERE tenant_id = ? ORDER BY name",
+    `SELECT id, name, description, duration, price, color, category FROM procedimentos
+     WHERE tenant_id = ? AND COALESCE(ativo, 1) = 1 ORDER BY name`,
     [tenant],
   );
   return c.json({ procedimentos: rows });
@@ -102,7 +103,8 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
   }
   if (!isValidDateBR(data)) return c.json({ error: "Data inválida." }, 400);
   const procedimento = await get<{ id: number; name: string; duration: number; price: number }>(
-    "SELECT id, name, duration, price FROM procedimentos WHERE id = ? AND tenant_id = ?",
+    `SELECT id, name, duration, price FROM procedimentos
+     WHERE id = ? AND tenant_id = ? AND COALESCE(ativo, 1) = 1`,
     [procedimentoId, tenant],
   );
   if (!procedimento) return c.json({ error: "Procedimento não encontrado." }, 404);
@@ -124,6 +126,32 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
         [tenant, procedimentoId],
       );
   if (profissionais.length === 0) return c.json({ error: "Profissional não encontrada." }, 404);
+
+  // Pré-carrega folgas e agenda do dia (evita N+1 por slot × profissional).
+  const weekday = (() => {
+    const [y, m, d] = data.split("-").map(Number);
+    return new Date(y, m - 1, d, 12).getDay();
+  })();
+  const folgasRows = await query<{ profissional_id: number }>(
+    `SELECT profissional_id FROM folgas_profissional
+     WHERE tenant_id = ? AND dia_semana = ? AND profissional_id IN (${profissionais.map(() => "?").join(",")})`,
+    [tenant, weekday, ...profissionais.map((p) => p.id)],
+  );
+  const emFolga = new Set(folgasRows.map((f) => f.profissional_id));
+  const agenda = await query<{ profissional_id: number; start_time: string; end_time: string }>(
+    `SELECT profissional_id, start_time, end_time FROM agendamentos
+     WHERE tenant_id = ? AND scheduled_date = ?
+       AND status IN ('agendado', 'confirmado', 'concluido')
+       AND profissional_id IN (${profissionais.map(() => "?").join(",")})`,
+    [tenant, data, ...profissionais.map((p) => p.id)],
+  );
+  const porProf = new Map<number, Array<{ start_time: string; end_time: string }>>();
+  for (const row of agenda) {
+    const list = porProf.get(row.profissional_id) ?? [];
+    list.push({ start_time: row.start_time, end_time: row.end_time });
+    porProf.set(row.profissional_id, list);
+  }
+
   const now = new Date();
   const antecedenciaMs = settings.antecedencia_minima_min * 60 * 1000;
   const inicioMin = Number(dia.inicio.slice(0, 2)) * 60 + Number(dia.inicio.slice(3, 5));
@@ -139,8 +167,10 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
     if (slot.getTime() - now.getTime() < antecedenciaMs) continue;
     const livres: Array<{ id: number; name: string }> = [];
     for (const prof of profissionais) {
-      if (await isFolga(tenant, prof.id, data)) continue;
-      if (await profissionalOcupada(tenant, prof.id, data, hora, fimHora)) continue;
+      if (emFolga.has(prof.id)) continue;
+      const ocupados = porProf.get(prof.id) ?? [];
+      const conflita = ocupados.some((o) => hora < o.end_time && fimHora > o.start_time);
+      if (conflita) continue;
       livres.push(prof);
     }
     if (livres.length > 0) horarios.push({ hora, profissionais: livres });
@@ -240,7 +270,7 @@ publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
   const booking = await getBookingByIdentifier(tenant, identifier);
-  if (!booking || booking.cliente_phone !== telefone) {
+  if (!booking || digitsOnly(booking.cliente_phone) !== telefone) {
     return c.json({ error: "Agendamento não encontrado." }, 404);
   }
   if (booking.status === "concluido" || booking.status === "cancelado") {
@@ -261,7 +291,7 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
   if (!isValidDateBR(String(body?.data ?? ""))) return c.json({ error: "Data inválida." }, 400);
   const booking = await getBookingByIdentifier(tenant, identifier);
-  if (!booking || booking.cliente_phone !== telefone) {
+  if (!booking || digitsOnly(booking.cliente_phone) !== telefone) {
     return c.json({ error: "Agendamento não encontrado." }, 404);
   }
   if (booking.status === "concluido" || booking.status === "cancelado") {

@@ -1,4 +1,4 @@
-/** Login da dona — PIN (teclado numérico) ou conta (Google / e-mail e senha). */
+/** Login da dona — PIN (teclado numérico) ou conta (e-mail e senha). */
 import { useState } from "preact/hooks";
 import { api, setToken } from "../api";
 
@@ -9,12 +9,13 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
   const [senha, setSenha] = useState("");
   const [nomeClinica, setNomeClinica] = useState("");
   const [cadastro, setCadastro] = useState(false);
-  const [erro, setErro] = useState("");
+  const [erroPin, setErroPin] = useState("");
+  const [erroConta, setErroConta] = useState("");
   const [carregando, setCarregando] = useState(false);
   const [criarPin, setCriarPin] = useState(false);
 
   async function entrarPin() {
-    setErro("");
+    setErroPin("");
     setCarregando(true);
     try {
       if (criarPin) {
@@ -27,9 +28,9 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
       const msg = (e as Error).message;
       if (msg.includes("Nenhum PIN criado")) {
         setCriarPin(true);
-        setErro("Crie o PIN de acesso do painel (4 a 8 dígitos). Só a primeira vez.");
+        setErroPin("Crie o PIN de acesso do painel (4 a 8 dígitos). Só a primeira vez.");
       } else {
-        setErro(msg);
+        setErroPin(msg);
       }
     } finally {
       setCarregando(false);
@@ -37,7 +38,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
   }
 
   async function entrarConta() {
-    setErro("");
+    setErroConta("");
     setCarregando(true);
     try {
       const path = cadastro ? "/api/auth/cadastro" : "/api/auth/login";
@@ -48,7 +49,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
       setToken(d.token, d.tenant);
       props.onLogin(d.tenant);
     } catch (e) {
-      setErro((e as Error).message);
+      setErroConta((e as Error).message);
     } finally {
       setCarregando(false);
     }
@@ -65,6 +66,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
       <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
         <button
           class="btn-secondary"
+          type="button"
           style={{ background: modo === "pin" ? "#E3F1EA" : undefined, borderColor: modo === "pin" ? "#12663D" : undefined }}
           onClick={() => setModo("pin")}
         >
@@ -72,6 +74,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
         </button>
         <button
           class="btn-secondary"
+          type="button"
           style={{ background: modo === "conta" ? "#E3F1EA" : undefined, borderColor: modo === "conta" ? "#12663D" : undefined }}
           onClick={() => setModo("conta")}
         >
@@ -79,19 +82,20 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
         </button>
       </div>
 
-      {erro && (
-        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
-          {erro}
-        </p>
-      )}
-
       {modo === "pin" && (
         <div>
+          {erroPin && (
+            <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+              {erroPin}
+            </p>
+          )}
           <label class="label" htmlFor="pin">{criarPin ? "Crie o PIN de acesso" : "PIN de acesso"}</label>
           <input
             id="pin"
             class="field"
+            type="password"
             inputMode="numeric"
+            autoComplete="current-password"
             placeholder="••••"
             maxLength={8}
             value={pin}
@@ -104,17 +108,18 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
             {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
               <button
                 key={n}
+                type="button"
                 class="btn-secondary"
                 onClick={() => setPin((p) => (p + String(n)).slice(0, 8))}
               >
                 {n}
               </button>
             ))}
-            <button class="btn-secondary" onClick={() => setPin("")}>Limpar</button>
-            <button class="btn-secondary" onClick={() => setPin((p) => (p + "0").slice(0, 8))}>0</button>
-            <button class="btn-secondary" onClick={() => setPin((p) => p.slice(0, -1))}>Apagar</button>
+            <button type="button" class="btn-secondary" onClick={() => setPin("")}>Limpar</button>
+            <button type="button" class="btn-secondary" onClick={() => setPin((p) => (p + "0").slice(0, 8))}>0</button>
+            <button type="button" class="btn-secondary" onClick={() => setPin((p) => p.slice(0, -1))}>Apagar</button>
           </div>
-          <button class="btn-primary" style={{ marginTop: 16 }} disabled={carregando || pin.length < 4} onClick={entrarPin}>
+          <button class="btn-primary" type="button" style={{ marginTop: 16 }} disabled={carregando || pin.length < 4} onClick={entrarPin}>
             {carregando ? "Entrando..." : criarPin ? "Criar PIN e entrar" : "Entrar"}
           </button>
         </div>
@@ -122,6 +127,11 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
 
       {modo === "conta" && (
         <div>
+          {erroConta && (
+            <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+              {erroConta}
+            </p>
+          )}
           {cadastro && (
             <div style={{ marginBottom: 16 }}>
               <label class="label" htmlFor="nome-clinica">Nome da clínica</label>
@@ -157,12 +167,13 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
               }}
             />
           </div>
-          <button class="btn-primary" style={{ marginTop: 20 }} disabled={carregando} onClick={entrarConta}>
+          <button class="btn-primary" type="button" style={{ marginTop: 20 }} disabled={carregando} onClick={entrarConta}>
             {carregando ? "Entrando..." : cadastro ? "Criar conta e entrar" : "Entrar"}
           </button>
           <button
+            type="button"
             style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, marginTop: 16, cursor: "pointer", width: "100%" }}
-            onClick={() => { setCadastro(!cadastro); setErro(""); }}
+            onClick={() => { setCadastro(!cadastro); setErroConta(""); }}
           >
             {cadastro ? "Já tenho conta" : "Criar conta da clínica"}
           </button>

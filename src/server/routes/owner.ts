@@ -351,9 +351,9 @@ ownerRoutes.route(
   "/api/owner/procedimentos",
   crud(
     "procedimentos",
-    ["name", "description", "duration", "price", "color", "category"],
+    ["name", "description", "duration", "price", "color", "category", "ativo"],
     ["name"],
-    { description: "", color: "#12663D", category: "estetica" },
+    { description: "", color: "#12663D", category: "estetica", ativo: 1 },
   ),
 );
 ownerRoutes.route(

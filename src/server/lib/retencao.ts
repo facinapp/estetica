@@ -4,7 +4,7 @@
  * Tudo manual e sem cobrança automática: o sinal é confirmado à mão pela
  * dona e o lembrete de retorno é uma mensagem pronta via wa.me.
  */
-import { get, query } from "../db.ts";
+import { query } from "../db.ts";
 import type { SinalTipo } from "./settings.ts";
 
 /** Arredonda reais para centavos, sem erro de ponto flutuante. */
@@ -50,19 +50,21 @@ export async function listarRetorno(tenant: string, retornoDias: number, hojeISO
      GROUP BY a.cliente_id`,
     [tenant],
   );
+  if (rows.length === 0) return [];
+  // Uma query para futuros em vez de N+1 por cliente.
+  const futuros = await query<{ cliente_id: number }>(
+    `SELECT DISTINCT cliente_id FROM agendamentos
+     WHERE tenant_id = ? AND status IN ('agendado', 'confirmado') AND scheduled_date >= ?`,
+    [tenant, hojeISO],
+  );
+  const comFuturo = new Set(futuros.map((f) => f.cliente_id));
   const hoje = new Date(`${hojeISO}T12:00:00`);
   const out: RetornoRow[] = [];
   for (const r of rows) {
     const ultima = new Date(`${r.ultima_visita}T12:00:00`);
     const dias = Math.floor((hoje.getTime() - ultima.getTime()) / (1000 * 60 * 60 * 24));
     if (dias < retornoDias) continue;
-    const futuro = await get<{ count: number }>(
-      `SELECT COUNT(*) as count FROM agendamentos
-       WHERE tenant_id = ? AND cliente_id = ? AND status IN ('agendado', 'confirmado')
-         AND scheduled_date >= ?`,
-      [tenant, r.cliente_id, hojeISO],
-    );
-    if ((futuro?.count ?? 0) > 0) continue;
+    if (comFuturo.has(r.cliente_id)) continue;
     out.push({
       cliente_id: r.cliente_id,
       cliente_name: r.cliente_name,

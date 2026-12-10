@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { bindDatabase, d1Database, type Database } from "./db.ts";
 import { ensureSeeded } from "./seed.ts";
-import { resolveTenantId } from "./lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict } from "./lib/auth.ts";
+import { resolveTenantId, DEFAULT_TENANT } from "./lib/tenancy.ts";
+import { requireOwner, requireOwnerStrict, parseOwnerToken } from "./lib/auth.ts";
 import { publicRoutes } from "./routes/public.ts";
 import { ownerRoutes } from "./routes/owner.ts";
 import { authRoutes } from "./routes/auth.ts";
@@ -48,7 +48,9 @@ export function createApp(): Hono<Env> {
   const app = new Hono<Env>();
 
   // Liga o banco do pedido (D1 no Worker; adaptador de teste nos testes)
-  // e semeia os dados de exemplo na primeira request.
+  // e semeia os dados de exemplo na primeira request. Se o pedido traz
+  // Bearer da conta e não veio ?tenant=/x-facin-tenant, o tenant do JWT
+  // vira o contexto — senão o painel cai em "default" e quebra com 401.
   app.use("*", async (c, next) => {
     const raw = c.env.DB as unknown;
     if (raw && typeof (raw as Database).all === "function") {
@@ -56,7 +58,18 @@ export function createApp(): Hono<Env> {
     } else {
       bindDatabase(d1Database(c.env.DB));
     }
-    c.set("tenantId", resolveTenantId(c as never));
+    let tenant = resolveTenantId(c as never);
+    if (tenant === DEFAULT_TENANT) {
+      const auth = c.req.header("authorization") ?? "";
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      if (token) {
+        const claims = parseOwnerToken(token);
+        if (claims?.tenant && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(claims.tenant)) {
+          tenant = claims.tenant;
+        }
+      }
+    }
+    c.set("tenantId", tenant);
     await ensureSeeded();
     await next();
   });

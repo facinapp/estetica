@@ -29,8 +29,10 @@ export function getTenant(): string | null {
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = getToken();
+  const tenant = getTenant();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
+  if (tenant) headers["x-facin-tenant"] = tenant;
   const res = await fetch(path, {
     method,
     headers,
@@ -51,6 +53,7 @@ export interface Procedimento {
   price: number;
   color: string;
   category: string;
+  ativo?: number;
 }
 
 export interface Profissional {

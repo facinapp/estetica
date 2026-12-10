@@ -110,13 +110,24 @@ export async function getSettings(tenant: string): Promise<Settings> {
      FROM configuracoes WHERE tenant_id = ?`,
     [tenant],
   ).catch(() => null);
-  if (!row) return defaultSettings();
+  const tenantNome = await get<{ nome: string; whatsapp: string }>(
+    "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?",
+    [tenant],
+  ).catch(() => null);
+  if (!row) {
+    const base = defaultSettings();
+    return {
+      ...base,
+      nome: tenantNome?.nome ?? "",
+      whatsapp: tenantNome?.whatsapp ?? "",
+    };
+  }
   const parsed = parseHorarios(safeJson(row.horarios));
   const janelas = parseLembreteJanelas(safeJson(row.lembrete_janelas));
   const base = defaultSettings();
   return {
-    nome: row.nome ?? "",
-    whatsapp: row.whatsapp ?? "",
+    nome: (row.nome || tenantNome?.nome) ?? "",
+    whatsapp: (row.whatsapp || tenantNome?.whatsapp) ?? "",
     endereco: row.endereco ?? "",
     antecedencia_minima_min: Number.isFinite(row.antecedencia_minima_min) ? row.antecedencia_minima_min : base.antecedencia_minima_min,
     intervalo_min: Number.isFinite(row.intervalo_min) ? row.intervalo_min : base.intervalo_min,

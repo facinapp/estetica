@@ -62,13 +62,18 @@ export function Agendar() {
     identifier: string; credito_origem: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
   }>(null);
+  const [meus, setMeus] = useState<Agendamento[] | null>(null);
+  const [telefoneConsulta, setTelefoneConsulta] = useState("");
+  const [cancelando, setCancelando] = useState("");
 
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
 
   useEffect(() => {
+    setCarregando(true);
     api<{ procedimentos: Procedimento[] }>("GET", `/api/public/procedimentos${qs}`)
-      .then((d) => setProcedimentos(d.procedimentos))
-      .catch((e) => setErro(e.message));
+      .then((d) => { setProcedimentos(d.procedimentos); setErro(""); })
+      .catch((e) => setErro(e.message || "Não foi possível carregar os procedimentos."))
+      .finally(() => setCarregando(false));
   }, []);
 
   async function carregarProfissionais(procId: number) {
@@ -136,7 +141,88 @@ export function Agendar() {
   const procedimento = procedimentos.find((a) => a.id === procedimentoId);
   const profissional = profissionais.find((p) => p.id === profissionalId);
 
+  async function buscarMeus(tel?: string) {
+    const phone = tel || telefoneConsulta;
+    setTelefoneConsulta(phone);
+    setErro("");
+    setCarregando(true);
+    try {
+      const d = await api<{ agendamentos: Agendamento[] }>(
+        "GET",
+        `/api/public/meus-agendamentos?telefone=${encodeURIComponent(phone)}${tenantParam ? `&tenant=${encodeURIComponent(tenantParam)}` : ""}`,
+      );
+      setMeus(d.agendamentos);
+    } catch (e) {
+      setErro((e as Error).message);
+      setMeus([]);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function cancelarPublico(identifier: string, telefoneOverride?: string) {
+    const phone = telefoneOverride || telefoneConsulta || sucesso?.booking?.cliente_phone || telefone;
+    setTelefoneConsulta(phone);
+    setErro("");
+    setCancelando(identifier);
+    try {
+      await api("POST", `/api/public/agendamentos/${encodeURIComponent(identifier)}/cancelar${qs}`, {
+        telefone: phone,
+      });
+      if (meus) await buscarMeus(phone);
+      else if (sucesso) {
+        setSucesso({ ...sucesso, booking: sucesso.booking ? { ...sucesso.booking, status: "cancelado" } : null });
+      }
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setCancelando("");
+    }
+  }
+
+  if (meus !== null) {
+    return (
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
+        <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+        <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Seus agendamentos</h1>
+        {erro && (
+          <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+            {erro}
+          </p>
+        )}
+        {carregando && <p style={{ color: "#57534C" }}>Carregando...</p>}
+        {!carregando && meus.length === 0 && <p style={{ color: "#57534C" }}>Nenhum agendamento neste telefone.</p>}
+        {meus.map((b) => (
+          <div key={b.id} class="card" style={{ marginBottom: 12 }}>
+            <p style={{ margin: 0, fontWeight: 600 }}>{b.procedimento_name}</p>
+            <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 14 }}>
+              {formatISODateBR(b.scheduled_date)} às {b.start_time} · {b.profissional_name}
+            </p>
+            <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>
+              Código {b.identifier} · {b.status}
+            </p>
+            {(b.status === "agendado" || b.status === "confirmado") && (
+              <button
+                class="btn-secondary"
+                type="button"
+                style={{ marginTop: 12, height: 44 }}
+                disabled={cancelando === b.identifier}
+                onClick={() => cancelarPublico(b.identifier)}
+              >
+                {cancelando === b.identifier ? "Cancelando..." : "Cancelar agendamento"}
+              </button>
+            )}
+          </div>
+        ))}
+        <button class="btn-secondary" type="button" style={{ marginTop: 12 }} onClick={() => setMeus(null)}>
+          Voltar
+        </button>
+      </div>
+    );
+  }
+
   if (sucesso) {
+    const tel = sucesso.booking?.cliente_phone || telefone;
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
         <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
@@ -144,6 +230,11 @@ export function Agendar() {
         <p style={{ color: "#4A4640", fontSize: 17 }}>
           Seu atendimento está marcado. A clínica confirma por WhatsApp.
         </p>
+        {erro && (
+          <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+            {erro}
+          </p>
+        )}
         <div class="card" style={{ marginTop: 20 }}>
           <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>Seu código</p>
           <p class="font-mono" style={{ margin: "4px 0 0", fontSize: 24, fontWeight: 700 }}>{sucesso.identifier}</p>
@@ -154,8 +245,11 @@ export function Agendar() {
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de sessões."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)} — pague na clínica.`}
+            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague na clínica.`}
           </p>
+          {sucesso.booking?.status === "cancelado" && (
+            <p style={{ margin: "8px 0 0", color: "#8B1D1D" }}>Este agendamento foi cancelado.</p>
+          )}
         </div>
         {sucesso.pix_payload && (
           <div class="card" style={{ marginTop: 12 }}>
@@ -168,6 +262,7 @@ export function Agendar() {
             </p>
             <button
               class="btn-secondary"
+              type="button"
               style={{ marginTop: 12 }}
               onClick={() => navigator.clipboard?.writeText(sucesso.pix_payload)}
             >
@@ -175,6 +270,25 @@ export function Agendar() {
             </button>
           </div>
         )}
+        {sucesso.booking?.status !== "cancelado" && (
+          <button
+            class="btn-secondary"
+            type="button"
+            style={{ marginTop: 12 }}
+            disabled={!!cancelando}
+            onClick={() => cancelarPublico(sucesso.identifier, tel)}
+          >
+            {cancelando ? "Cancelando..." : "Cancelar este agendamento"}
+          </button>
+        )}
+        <button
+          class="btn-secondary"
+          type="button"
+          style={{ marginTop: 12 }}
+          onClick={() => buscarMeus(tel)}
+        >
+          Ver meus agendamentos
+        </button>
         <a href={`/agendar${qs}`} class="btn-primary" style={{ textDecoration: "none", marginTop: 20 }}>
           Agendar outro procedimento
         </a>
@@ -206,6 +320,21 @@ export function Agendar() {
       {passo === 1 && (
         <div>
           <p style={{ color: "#4A4640" }}>Qual procedimento você quer fazer?</p>
+          {carregando && <p style={{ color: "#57534C" }}>Carregando...</p>}
+          {!carregando && !erro && procedimentos.length === 0 && (
+            <p style={{ color: "#57534C" }}>Nenhum procedimento disponível.</p>
+          )}
+          {!carregando && erro && (
+            <button class="btn-secondary" type="button" onClick={() => {
+              setCarregando(true);
+              api<{ procedimentos: Procedimento[] }>("GET", `/api/public/procedimentos${qs}`)
+                .then((d) => { setProcedimentos(d.procedimentos); setErro(""); })
+                .catch((e) => setErro(e.message || "Não foi possível carregar os procedimentos."))
+                .finally(() => setCarregando(false));
+            }}>
+              Tentar de novo
+            </button>
+          )}
           {procedimentos.map((a) => (
             <button
               key={a.id}
@@ -257,7 +386,7 @@ export function Agendar() {
           >
             <option value={0}>Qualquer profissional</option>
             {profissionais.map((p) => (
-              <option key={p.id} value={p.id}>{p.name} — {p.title}</option>
+              <option key={p.id} value={p.id}>{p.name} · {p.title}</option>
             ))}
           </select>
 

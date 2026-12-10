@@ -110,7 +110,8 @@ export async function createBooking(
   if (!isValidTimeBR(input.hora)) return { ok: false, error: "Hora inválida." };
 
   const procedimento = await get<ProcedimentoRow>(
-    "SELECT id, name, duration, price FROM procedimentos WHERE id = ? AND tenant_id = ?",
+    `SELECT id, name, duration, price FROM procedimentos
+     WHERE id = ? AND tenant_id = ? AND COALESCE(ativo, 1) = 1`,
     [input.procedimentoId, tenant],
   );
   if (!procedimento) return { ok: false, error: "Procedimento não encontrado." };

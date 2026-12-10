@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS procedimentos (
   price REAL NOT NULL DEFAULT 0,
   color TEXT NOT NULL DEFAULT '#12663D',
   category TEXT NOT NULL DEFAULT 'estetica',
+  ativo INTEGER NOT NULL DEFAULT 1,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
