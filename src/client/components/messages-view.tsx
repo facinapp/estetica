@@ -1,7 +1,7 @@
 /** Mensagens da dona — avisos manuais para as clientes, com link wa.me. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
-import { LoadState } from "./load-state";
+import { Banner, Card, EmptyState, ErrorState, RowActions, ScreenHeader, SkeletonList, TouchButton } from "./ui";
 
 interface Mensagem {
   id: number;
@@ -31,6 +31,7 @@ export function MessagesView() {
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
   const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
   const [criando, setCriando] = useState(false);
 
   async function carregar() {
@@ -40,7 +41,7 @@ export function MessagesView() {
       const d = await api<{ mensagens: Mensagem[] }>("GET", "/api/mensagens");
       setMensagens(d.mensagens);
     } catch (e) {
-      setErro((e as Error).message || "Não foi possível carregar as mensagens.");
+      setErro((e as Error).message);
     } finally {
       setCarregando(false);
     }
@@ -51,21 +52,23 @@ export function MessagesView() {
   async function criar() {
     setErro("");
     setOk("");
-    setCriando(true);
+    setSalvando(true);
     try {
       await api("POST", "/api/mensagens", { titulo, mensagem: texto });
       setTitulo("");
       setTexto("");
+      setCriando(false);
       setOk("Mensagem criada.");
       await carregar();
     } catch (e) {
       setErro((e as Error).message);
     } finally {
-      setCriando(false);
+      setSalvando(false);
     }
   }
 
   async function abrir(id: number, tituloMsg: string) {
+    setErro("");
     try {
       const d = await api<{ envios: Envio[] }>("GET", `/api/mensagens/${id}`);
       setAberta({ id, titulo: tituloMsg, envios: d.envios });
@@ -77,92 +80,106 @@ export function MessagesView() {
   async function marcarEnviado(mensagemId: number, envioId: number) {
     try {
       await api("POST", `/api/mensagens/${mensagemId}/envios/${envioId}/enviado`);
-      await abrir(mensagemId, aberta?.titulo ?? "");
+      if (aberta) await abrir(mensagemId, aberta.titulo);
       await carregar();
     } catch (e) {
       setErro((e as Error).message);
     }
   }
 
+  if (carregando && mensagens.length === 0 && !erro) {
+    return <div><ScreenHeader title="Mensagens" subtitle="Avisos manuais para as clientes." /><SkeletonList /></div>;
+  }
+  if (erro && mensagens.length === 0) {
+    return <div><ScreenHeader title="Mensagens" /><ErrorState message={erro} onRetry={carregar} /></div>;
+  }
+
+  if (aberta) {
+    return (
+      <div>
+        <ScreenHeader
+          title={aberta.titulo}
+          subtitle="Envios desta mensagem"
+          action={
+            <TouchButton style={{ width: "auto", padding: "0 16px" }} onClick={() => setAberta(null)}>
+              Voltar
+            </TouchButton>
+          }
+        />
+        {erro && <Banner kind="error">{erro}</Banner>}
+        {aberta.envios.length === 0 && (
+          <EmptyState title="Nenhum envio nesta mensagem" body="Ainda não há clientes na lista desta mensagem." />
+        )}
+        {aberta.envios.map((e) => (
+          <Card key={e.id} style={{ marginBottom: 12 }}>
+            <p class="item-title">{e.cliente_name}</p>
+            <p class="item-meta">{e.mensagem}</p>
+            <RowActions>
+              <TouchButton variant="primary" href={e.whatsapp_link} style={{ flex: 1 }}>Enviar no WhatsApp</TouchButton>
+              <TouchButton style={{ flex: 1 }} onClick={() => marcarEnviado(aberta.id, e.id)}>Marcar enviado</TouchButton>
+            </RowActions>
+          </Card>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div>
-      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Mensagens</h1>
-      <p style={{ color: "#57534C", margin: "0 0 16px" }}>
-        Escreva com {"{nome}"} e envie no WhatsApp do celular. Um toque abre o wa.me.
-      </p>
-      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
-      <LoadState carregando={carregando} erro={erro} onRetry={carregar} />
+      <ScreenHeader
+        title="Mensagens"
+        subtitle='Escreva com {nome} e envie no WhatsApp do celular.'
+        action={!criando && (
+          <TouchButton variant="primary" style={{ width: "auto", padding: "0 16px" }} onClick={() => setCriando(true)}>
+            Nova
+          </TouchButton>
+        )}
+      />
+      {erro && <Banner kind="error">{erro}</Banner>}
+      {ok && <Banner kind="ok">{ok}</Banner>}
 
-      {!carregando && !erro && (
-        <>
-          <div class="card" style={{ marginBottom: 16 }}>
-            <label class="label">Título</label>
-            <input
-              class="field"
-              placeholder="Ex.: Novidade da semana"
-              value={titulo}
-              onInput={(e) => setTitulo((e.target as HTMLInputElement).value)}
+      {criando && (
+        <Card style={{ marginBottom: 16 }}>
+          <label class="label">Título</label>
+          <input
+            class="field"
+            placeholder="Ex.: Novidade da semana"
+            value={titulo}
+            onInput={(e) => setTitulo((e.target as HTMLInputElement).value)}
+          />
+          <div style={{ marginTop: 12 }}>
+            <label class="label">Mensagem</label>
+            <textarea
+              class="field field-textarea"
+              value={texto}
+              onInput={(e) => setTexto((e.target as HTMLTextAreaElement).value)}
+              placeholder="Oi, {nome}! Tudo bem?"
             />
-            <div style={{ marginTop: 12 }}>
-              <label class="label">Mensagem</label>
-              <textarea
-                class="field"
-                style={{ height: 100, paddingTop: 12, resize: "vertical" }}
-                value={texto}
-                onInput={(e) => setTexto((e.target as HTMLTextAreaElement).value)}
-                placeholder="Oi, {nome}! Tudo bem?"
-              />
-            </div>
-            <button class="btn-primary" type="button" style={{ marginTop: 16 }} disabled={criando || !titulo || !texto} onClick={criar}>
-              {criando ? "Criando..." : "Criar mensagem"}
-            </button>
           </div>
-
-          {mensagens.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma mensagem criada ainda.</p>}
-          {mensagens.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              class="card"
-              style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 12, cursor: "pointer" }}
-              onClick={() => abrir(m.id, m.titulo)}
-            >
-              <p style={{ margin: 0, fontWeight: 600 }}>{m.titulo}</p>
-              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-                {m.enviados ?? 0}/{m.envios ?? 0} enviadas
-              </p>
-            </button>
-          ))}
-
-          {aberta && (
-            <div class="card" style={{ marginTop: 8 }}>
-              <p style={{ margin: 0, fontWeight: 700 }}>{aberta.titulo}</p>
-              {aberta.envios.length === 0 && <p style={{ color: "#57534C", fontSize: 14 }}>Nenhum envio nesta mensagem.</p>}
-              {aberta.envios.map((e) => (
-                <div key={e.id} style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #E7E2D7" }}>
-                  <p style={{ margin: 0, fontWeight: 600 }}>{e.cliente_name}</p>
-                  <p style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>{e.mensagem}</p>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <a href={e.whatsapp_link} target="_blank" rel="noreferrer" class="btn-primary" style={{ textDecoration: "none", height: 44, flex: 1 }}>
-                      Enviar no WhatsApp
-                    </a>
-                    <button class="btn-secondary" type="button" style={{ height: 44, flex: 1 }} onClick={() => marcarEnviado(aberta.id, e.id)}>
-                      Marcar enviado
-                    </button>
-                  </div>
-                </div>
-              ))}
-              <button
-                type="button"
-                style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, padding: "16px 0 0", cursor: "pointer" }}
-                onClick={() => setAberta(null)}
-              >
-                Fechar
-              </button>
-            </div>
-          )}
-        </>
+          <RowActions>
+            <TouchButton variant="primary" style={{ flex: 1 }} disabled={salvando || !titulo || !texto} onClick={criar}>
+              {salvando ? "Criando..." : "Criar mensagem"}
+            </TouchButton>
+            <TouchButton style={{ flex: 1 }} onClick={() => setCriando(false)}>Cancelar</TouchButton>
+          </RowActions>
+        </Card>
       )}
+
+      {mensagens.length === 0 && !criando && (
+        <EmptyState
+          title="Nenhuma mensagem criada"
+          body="Avise promoções, feriados ou retorno com um toque no WhatsApp."
+          actionLabel="Criar mensagem"
+          onAction={() => setCriando(true)}
+        />
+      )}
+
+      {mensagens.map((m) => (
+        <Card key={m.id} asButton onClick={() => abrir(m.id, m.titulo)} style={{ marginBottom: 12 }}>
+          <p class="item-title">{m.titulo}</p>
+          <p class="item-meta">{m.enviados ?? 0}/{m.envios ?? 0} enviadas</p>
+        </Card>
+      ))}
     </div>
   );
 }
