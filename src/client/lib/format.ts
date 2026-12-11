@@ -47,6 +47,9 @@ export type ScreenId =
   | "caixa"
   | "lembretes"
   | "mensagens"
+  | "relatorios"
+  | "acessos"
+  | "plano"
   | "ajustes";
 
 export const MAIN_NAV: Array<{ id: ScreenId; label: string }> = [
@@ -56,12 +59,21 @@ export const MAIN_NAV: Array<{ id: ScreenId; label: string }> = [
   { id: "caixa", label: "Caixa" },
 ];
 
-export const MAIS_NAV: Array<{ id: ScreenId; label: string; hint: string }> = [
+/** `recurso`: item do plano pago (a casca mostra a etiqueta quando não liberado). */
+export const MAIS_NAV: Array<{
+  id: ScreenId;
+  label: string;
+  hint: string;
+  recurso?: "relatorios" | "equipe" | "produtos";
+}> = [
+  { id: "plano", label: "Seu plano", hint: "Atendimentos do mês e o que está liberado" },
   { id: "procedimentos", label: "Procedimentos", hint: "Catálogo e preços" },
   { id: "profissionais", label: "Profissionais", hint: "Equipe e comissões" },
   { id: "pacotes", label: "Pacotes", hint: "Sessões com validade" },
-  { id: "produtos", label: "Produtos", hint: "Estoque da loja" },
+  { id: "produtos", label: "Produtos", hint: "Estoque e venda no balcão", recurso: "produtos" },
+  { id: "relatorios", label: "Relatórios", hint: "Receita por período e procedimento", recurso: "relatorios" },
   { id: "lembretes", label: "Lembretes", hint: "Confirmações e WhatsApp" },
   { id: "mensagens", label: "Mensagens", hint: "Avisos para clientes" },
+  { id: "acessos", label: "Acessos", hint: "Quem entra no painel", recurso: "equipe" },
   { id: "ajustes", label: "Ajustes", hint: "Nome, horários e sinal" },
 ];

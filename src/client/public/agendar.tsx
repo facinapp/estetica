@@ -1,5 +1,6 @@
 /** Agenda pública em 3 passos: procedimento, horário, seus dados. */
 import { useEffect, useState } from "preact/hooks";
+import { MarcaTopo, SeloFacin, useMarcaPublica } from "./marca";
 import { api, type Procedimento, type Profissional, type Agendamento } from "../api";
 
 function formatBRL(value: number): string {
@@ -67,6 +68,7 @@ export function Agendar() {
   const [cancelando, setCancelando] = useState("");
 
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
+  const loja = useMarcaPublica(qs);
 
   useEffect(() => {
     setCarregando(true);
@@ -183,7 +185,7 @@ export function Agendar() {
   if (meus !== null) {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-        <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+        <MarcaTopo marca={loja.marca} nome={loja.nome} style={{ margin: "24px 0 8px" }} />
         <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Seus agendamentos</h1>
         {erro && (
           <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
@@ -225,7 +227,7 @@ export function Agendar() {
     const tel = sucesso.booking?.cliente_phone || telefone;
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-        <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+        <MarcaTopo marca={loja.marca} nome={loja.nome} style={{ margin: "24px 0 8px" }} />
         <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Horário reservado</h1>
         <p style={{ color: "#4A4640", fontSize: 17 }}>
           Seu atendimento está marcado. A clínica confirma por WhatsApp.
@@ -297,13 +299,16 @@ export function Agendar() {
             Voltar para a página da clínica
           </a>
         </p>
+        <div style={{ marginTop: 24, textAlign: "center" }}>
+          <SeloFacin marca={loja.marca} />
+        </div>
       </div>
     );
   }
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-      <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px" }}>facin</p>
+      <MarcaTopo marca={loja.marca} nome={loja.nome} style={{ margin: "24px 0 4px" }} />
       <h1 style={{ fontSize: 28, margin: "0 0 4px" }}>Agende seu procedimento</h1>
       <p style={{ color: "#57534C", margin: "0 0 20px" }}>
         {passo === 1 && "1 Procedimento"}

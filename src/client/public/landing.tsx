@@ -2,6 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, type Procedimento, type Profissional } from "../api";
 import { formatBRL } from "../lib/format";
+import { SeloFacin } from "./marca";
 
 type HorarioDia = { aberto: boolean; inicio: string; fim: string };
 
@@ -17,6 +18,7 @@ export function Landing() {
   const agendarHref = tenantParam ? `/agendar?tenant=${encodeURIComponent(tenantParam)}` : "/agendar";
 
   const [nome, setNome] = useState("");
+  const [marca, setMarca] = useState<boolean | null>(null);
   const [endereco, setEndereco] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [horarios, setHorarios] = useState<Record<string, HorarioDia>>({});
@@ -34,8 +36,10 @@ export function Landing() {
         endereco?: string;
         whatsapp?: string;
         horarios?: Record<string, HorarioDia>;
+        marca_facin?: boolean;
       }>("GET", `/api/public/loja${qs}`);
       setNome(loja.nome || "");
+      setMarca(loja.marca_facin !== false);
       setEndereco(loja.endereco || "");
       setWhatsapp(loja.whatsapp || "");
       setHorarios(loja.horarios || {});
@@ -67,7 +71,7 @@ export function Landing() {
         }}
       >
         <div class="landing-hero-inner">
-          <p class="landing-brand">facin</p>
+          <p class="landing-brand" style={{ visibility: marca === true ? "visible" : "hidden" }}>facin</p>
           <h1 class="landing-name">{nome || (carregando ? "…" : "Clínica")}</h1>
           <p class="landing-tagline">
             Escolha o procedimento, a profissional e o horário. Sem aplicativo, sem cadastro.
@@ -145,8 +149,8 @@ export function Landing() {
         </div>
 
         <footer class="landing-footer">
-          <p>estetica.facin.app. Agende limpeza de pele, sobrancelha e mais, no celular.</p>
-          <p style={{ marginTop: 8 }}>
+          <SeloFacin marca={marca} />
+          <p style={{ marginTop: 12 }}>
             <a href="/privacidade">Política de Privacidade</a>
             {" · "}
             <a href="/painel">Painel da dona</a>

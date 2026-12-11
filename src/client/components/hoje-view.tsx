@@ -4,8 +4,11 @@ import { api, type Agendamento, type FilaItem } from "../api";
 import { anamneseResumo, formatBRL, hojeISO, statusPill } from "../lib/format";
 import { DateInput, parseDateInput, formatDateInput } from "./date-input";
 import { Banner, Card, EmptyState, ErrorState, RowActions, ScreenHeader, SkeletonList, TouchButton } from "./ui";
+import { recarregarPlano, usePlano } from "../lib/plano";
+import { CartaoUso } from "./plano-ui";
 
-export function HojeView() {
+export function HojeView(props: { onAbrirPlano?: () => void }) {
+  const plano = usePlano();
   const [data, setData] = useState(hojeISO());
   const [resumo, setResumo] = useState<null | {
     total: number; por_status: Record<string, number>; receita: number; proximos: Agendamento[];
@@ -50,6 +53,7 @@ export function HojeView() {
         body.forma_pagamento = f;
       }
       await api("PATCH", `/api/owner/agendamentos/${id}/status`, body);
+      if (status === "concluido") recarregarPlano();
       await carregar(data);
     } catch (e) {
       setErro((e as Error).message);
@@ -99,6 +103,7 @@ export function HojeView() {
         />
       </div>
       {erro && <Banner kind="error">{erro}</Banner>}
+      {plano && <CartaoUso estado={plano} onAbrir={props.onAbrirPlano} />}
       {resumo && (
         <div class="stat-row">
           <Card style={{ flex: 1, textAlign: "center" }}>

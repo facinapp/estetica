@@ -14,6 +14,11 @@ import { CaixaView } from "./components/caixa-view";
 import { LembretesView } from "./components/lembretes-view";
 import { MessagesView } from "./components/messages-view";
 import { SettingsView } from "./components/settings-view";
+import { PlanoView } from "./components/plano-view";
+import { RelatoriosView } from "./components/relatorios-view";
+import { AcessosView } from "./components/acessos-view";
+import { AvisoPlanoConectado, EtiquetaPago } from "./components/plano-ui";
+import { limparPlano } from "./lib/plano";
 
 export function App() {
   const [logado, setLogado] = useState(false);
@@ -75,25 +80,30 @@ export function App() {
           <button
             type="button"
             class="btn-ghost"
-            onClick={() => { setToken(null); setLogado(false); }}
+            onClick={() => { setToken(null); limparPlano(); setLogado(false); }}
           >
             Sair
           </button>
         </div>
       </header>
 
+      {tela !== "plano" && <AvisoPlanoConectado onAbrir={() => irPara("plano")} />}
+
       <main class="app-main">
-        {tela === "hoje" && <HojeView />}
-        {tela === "agenda" && <AgendaView />}
+        {tela === "hoje" && <HojeView onAbrirPlano={() => irPara("plano")} />}
+        {tela === "agenda" && <AgendaView onIr={irPara} />}
         {tela === "clientes" && <ClientesView />}
         {tela === "procedimentos" && <ProcedimentosView />}
         {tela === "profissionais" && <ProfissionaisView />}
         {tela === "pacotes" && <PacotesView />}
-        {tela === "produtos" && <ProdutosView />}
+        {tela === "produtos" && <ProdutosView onIr={irPara} />}
         {tela === "caixa" && <CaixaView />}
         {tela === "lembretes" && <LembretesView />}
         {tela === "mensagens" && <MessagesView />}
         {tela === "ajustes" && <SettingsView />}
+        {tela === "plano" && <PlanoView nomeNegocio={nomeNegocio} onIr={irPara} />}
+        {tela === "relatorios" && <RelatoriosView onIr={irPara} />}
+        {tela === "acessos" && <AcessosView onIr={irPara} />}
       </main>
 
       {maisAberto && (
@@ -111,7 +121,7 @@ export function App() {
                     class={tela === item.id ? "mais-item mais-item-active" : "mais-item"}
                     onClick={() => irPara(item.id)}
                   >
-                    <span class="mais-item-label">{item.label}</span>
+                    <span class="mais-item-label">{item.label}<EtiquetaPago recurso={item.recurso} /></span>
                     <span class="mais-item-hint">{item.hint}</span>
                   </button>
                 </li>

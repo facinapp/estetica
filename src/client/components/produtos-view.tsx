@@ -3,10 +3,15 @@ import { useEffect, useState } from "preact/hooks";
 import { api, type Produto } from "../api";
 import { formatBRL } from "../lib/format";
 import { Banner, Card, EmptyState, ErrorState, RowActions, ScreenHeader, SkeletonList, TouchButton } from "./ui";
+import type { ScreenId } from "../lib/format";
+import { usePlano } from "../lib/plano";
+import { RecursoPlanoPago } from "./plano-ui";
 
 const VAZIO = { name: "", brand: "", category: "", price: 0, cost: 0, stock: 0 };
 
-export function ProdutosView() {
+export function ProdutosView(props: { onIr?: (tela: ScreenId) => void }) {
+  const plano = usePlano();
+  const liberado = plano?.recursos.produtos === true;
   const [lista, setLista] = useState<Produto[]>([]);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
@@ -76,7 +81,7 @@ export function ProdutosView() {
       <ScreenHeader
         title="Produtos"
         subtitle="Estoque e preços da loja."
-        action={!criando && (
+        action={!criando && liberado && (
           <TouchButton variant="primary" style={{ width: "auto", padding: "0 16px" }} onClick={() => { setCriando(true); setForm(VAZIO); }}>
             Novo
           </TouchButton>
@@ -85,7 +90,13 @@ export function ProdutosView() {
       {erro && <Banner kind="error">{erro}</Banner>}
       {ok && <Banner kind="ok">{ok}</Banner>}
 
-      {criando && (
+      {plano && !liberado && (
+        <div style={{ marginBottom: 16 }}>
+          <RecursoPlanoPago recurso="produtos" compacto onAbrirPlano={props.onIr ? () => props.onIr?.("plano") : undefined} />
+        </div>
+      )}
+
+      {criando && liberado && (
         <Card style={{ marginBottom: 16 }}>
           <p class="item-title" style={{ marginBottom: 12 }}>Novo produto</p>
           <FormProduto form={form} setForm={setForm} />
@@ -102,8 +113,8 @@ export function ProdutosView() {
         <EmptyState
           title="Nenhum produto cadastrado"
           body="Séruns, cremes e acessórios ficam aqui com estoque."
-          actionLabel="Cadastrar produto"
-          onAction={() => setCriando(true)}
+          actionLabel={liberado ? "Cadastrar produto" : undefined}
+          onAction={liberado ? () => setCriando(true) : undefined}
         />
       )}
 
@@ -128,7 +139,7 @@ export function ProdutosView() {
                 {p.brand ? ` · ${p.brand}` : ""}
                 {p.category ? ` · ${p.category}` : ""}
               </p>
-              <RowActions>
+              {liberado && <RowActions>
                 <TouchButton
                   style={{ flex: 1 }}
                   onClick={() => {
@@ -141,7 +152,7 @@ export function ProdutosView() {
                 >
                   Editar
                 </TouchButton>
-              </RowActions>
+              </RowActions>}
             </>
           )}
         </Card>
