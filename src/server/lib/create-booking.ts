@@ -17,6 +17,7 @@ import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts
 import { profissionalOcupada, endTimeFromDuration } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "./pix.ts";
+import { estadoDoPlano, mensagemLimite } from "./plano.ts";
 
 export interface CreateBookingInput {
   tenant: string;
@@ -35,6 +36,8 @@ export interface CreateBookingInput {
 export interface CreateBookingResult {
   ok: boolean;
   error?: string;
+  /** "limite_plano" quando a carência do grátis acabou (soft-paywall). */
+  codigo?: string;
   bookingId?: number;
   identifier?: string;
   clienteId?: number;
@@ -95,6 +98,11 @@ export async function createBooking(
   now: Date = new Date(),
 ): Promise<CreateBookingResult> {
   const tenant = input.tenant;
+  const plano = await estadoDoPlano(tenant, now);
+  if (!plano.pode_criar_atendimento) {
+    const origem = input.origem === "painel" ? "painel" : "publico";
+    return { ok: false, codigo: "limite_plano", error: mensagemLimite(plano, origem) };
+  }
   const nome = (input.nome ?? "").trim();
   const telefone = digitsOnly(input.telefone ?? "");
   if (nome.length < 2) return { ok: false, error: "Informe o nome completo." };

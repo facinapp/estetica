@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
-import { makeTestDb } from "./test-db.ts";
+import { makeTestDb, ativarPlanoPagoTeste } from "./test-db.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -11,6 +11,13 @@ function isoOf(d: Date): string {
 function nextWorkday(): string {
   const d = new Date();
   do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0);
+  return isoOf(d);
+}
+
+/** Próximo dia de semana (seg–sex), quando a clínica abre às 07:00. */
+function nextWeekday(): string {
+  const d = new Date();
+  do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6);
   return isoOf(d);
 }
 
@@ -30,7 +37,7 @@ function setup(envExtra: Record<string, unknown> = {}) {
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
-  return { app, env, req };
+  return { app, env, req, db };
 }
 
 const BOOKING = (over: Record<string, unknown> = {}) => JSON.stringify({
@@ -96,7 +103,7 @@ test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fec
 
 test("API: disponibilidade lista horários pela duração; domingo vem vazio", async () => {
   const { req } = setup();
-  const date = nextWorkday();
+  const date = nextWeekday();
   const { res, body } = await req(`/api/public/disponibilidade?procedimento_id=1&profissional_id=1&data=${date}`);
   assert.equal(res.status, 200);
   assert.ok(body.horarios.some((h: any) => h.hora === "08:00"));
@@ -183,8 +190,9 @@ test("API: transições de status e conclusão com comissão travada", async () 
   assert.equal(back.res.status, 400);
 });
 
-test("API: venda de produto baixa o estoque, nunca negativo", async () => {
-  const { req } = setup();
+test("API: venda de produto baixa o estoque, nunca negativo (plano pago)", async () => {
+  const { req, db } = setup();
+  await ativarPlanoPagoTeste(db, "default");
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   const id = created.body.booking.id as number;
   const tooMuch = await req(`/api/owner/agendamentos/${id}/produtos`, {

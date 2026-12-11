@@ -34,3 +34,13 @@ export function makeTestDb(): { db: Database; sqlite: DatabaseSync } {
   };
   return { db, sqlite };
 }
+
+/** Liga o plano pago de uma clínica direto no banco de teste. */
+export async function ativarPlanoPagoTeste(db: Database, tenant: string): Promise<void> {
+  await db.run(
+    `INSERT INTO tenant_plano (tenant_id, plano, ativado_em, origem, ativado_por)
+     VALUES (?, 'pago', datetime('now'), 'manual', 'teste')
+     ON CONFLICT(tenant_id) DO UPDATE SET plano = 'pago'`,
+    [tenant],
+  );
+}

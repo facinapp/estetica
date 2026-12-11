@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
-import { makeTestDb } from "./test-db.ts";
+import { makeTestDb, ativarPlanoPagoTeste } from "./test-db.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -30,7 +30,7 @@ function setup() {
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
-  return { req };
+  return { req, db };
 }
 
 const auth = (token: string, tenant: string) => ({
@@ -142,8 +142,8 @@ test("fluxo: público do tenant lista só itens dele; confirmação valida tenan
   assert.equal(listaB.body.agendamentos.length, 0);
 });
 
-test("fluxo: painel cria e edita profissionais, pacotes e produtos", async () => {
-  const { req } = setup();
+test("fluxo: painel cria e edita profissionais, pacotes e produtos (plano pago)", async () => {
+  const { req, db } = setup();
   const cad = await req("/api/auth/cadastro", {
     method: "POST",
     body: JSON.stringify({ email: "crud@clinica.com", senha: "senha123", nome_clinica: "CRUD Clínica" }),
@@ -186,6 +186,7 @@ test("fluxo: painel cria e edita profissionais, pacotes e produtos", async () =>
   const publico = await req(`/api/public/pacotes?tenant=${tenant}`);
   assert.ok(!publico.body.pacotes.some((p: any) => p.id === pacoteId));
 
+  await ativarPlanoPagoTeste(db, tenant);
   const produto = await req("/api/owner/produtos", {
     method: "POST",
     body: JSON.stringify({ name: "Creme teste", brand: "Casa", category: "rosto", price: 50, cost: 20, stock: 8 }),

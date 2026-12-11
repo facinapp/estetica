@@ -17,6 +17,7 @@ import {
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
+import { temRecurso } from "../lib/plano.ts";
 
 export const publicRoutes = new Hono();
 
@@ -38,6 +39,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
     pix: {
       configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
     },
+    marca_facin: !(await temRecurso(tenant, "sem_marca")),
   });
 });
 
@@ -231,7 +233,10 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) {
+    if (result.codigo === "limite_plano") return c.json({ error: result.error, codigo: result.codigo }, 402);
+    return c.json({ error: result.error }, 400);
+  }
   const settings = await getSettings(tenant);
   const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estética Piloto";
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);

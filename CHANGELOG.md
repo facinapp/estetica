@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Plano da clínica:** plano grátis ou pago por clínica, ativado à mão pelo
+  suporte (`/api/suporte/plano/:tenant`, segredo `FACIN_SUPORTE_TOKEN`).
+  Teto e valores num único ponto (`src/server/lib/plano-config.ts`).
+- **Uso do mês:** conta atendimentos concluídos (uma vez por atendimento, mês
+  no horário de Brasília). No grátis, ao chegar em 20 a agenda segue por mais
+  72 horas; depois só novos agendamentos param até a virada do mês. Caixa,
+  agenda marcada, fichas e anamnese nunca travam. Migração
+  `005-plg-plano-uso.sql`.
+- **Plano pago:** atendimentos ilimitados, relatórios, caixa por período,
+  acessos da equipe, venda de produtos e páginas públicas sem a marca facin.
+- **Painel:** tela "Seu plano", cartão de uso no Hoje, aviso de carência e
+  telas de Relatórios e Acessos.
 - **Auth da conta:** cadastro e login criam `owner_auth` com `jwt_secret` e
   assinam o token só com esse segredo (sem segredo derivado do e-mail). O
   painel envia `x-facin-tenant` e o middleware lê o tenant do JWT quando o

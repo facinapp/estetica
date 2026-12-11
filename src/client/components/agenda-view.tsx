@@ -1,11 +1,14 @@
 /** Tela Agenda — lista do dia, criar e editar status de agendamentos. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type Agendamento, type Procedimento, type Profissional } from "../api";
-import { anamneseResumo, formatBRL, hojeISO, statusPill } from "../lib/format";
+import { anamneseResumo, formatBRL, hojeISO, statusPill, type ScreenId } from "../lib/format";
+import { dataVirada, recarregarPlano, usePlano } from "../lib/plano";
 import { DateInput, parseDateInput, formatDateInput } from "./date-input";
 import { Banner, Card, EmptyState, ErrorState, RowActions, ScreenHeader, SkeletonList, TouchButton } from "./ui";
 
-export function AgendaView() {
+export function AgendaView(props: { onIr?: (tela: ScreenId) => void }) {
+  const plano = usePlano();
+  const podeCriar = plano?.pode_criar_atendimento !== false;
   const [data, setData] = useState(hojeISO());
   const [lista, setLista] = useState<Agendamento[]>([]);
   const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
@@ -75,6 +78,7 @@ export function AgendaView() {
         body.forma_pagamento = f;
       }
       await api("PATCH", `/api/owner/agendamentos/${id}/status`, body);
+      if (status === "concluido") recarregarPlano();
       setOk(status === "cancelado" ? "Agendamento cancelado." : status === "confirmado" ? "Agendamento confirmado." : "Atendimento concluído.");
       await carregar(data);
     } catch (e) {
@@ -105,7 +109,7 @@ export function AgendaView() {
       <ScreenHeader
         title="Agenda"
         subtitle="Crie e acompanhe os horários do dia."
-        action={!criando && (
+        action={!criando && podeCriar && (
           <TouchButton
             variant="primary"
             style={{ width: "auto", padding: "0 16px" }}
@@ -130,7 +134,19 @@ export function AgendaView() {
       {erro && <Banner kind="error">{erro}</Banner>}
       {ok && <Banner kind="ok">{ok}</Banner>}
 
-      {criando && (
+      {!podeCriar && plano && (
+        <Card muted style={{ marginBottom: 16 }}>
+          <p class="item-title">Novos agendamentos voltam em {dataVirada(plano.proxima_virada)}</p>
+          <p class="item-meta">
+            O plano grátis chegou a {plano.teto} atendimentos concluídos neste mês. Os horários já marcados seguem aqui para confirmar, concluir ou remarcar.
+          </p>
+          {props.onIr && (
+            <button type="button" class="link-btn" style={{ marginTop: 8 }} onClick={() => props.onIr?.("plano")}>Ver o plano da clínica</button>
+          )}
+        </Card>
+      )}
+
+      {criando && podeCriar && (
         <Card style={{ marginBottom: 16 }}>
           <p class="item-title" style={{ marginBottom: 12 }}>Novo agendamento</p>
           <label class="label">Nome da cliente</label>
@@ -181,8 +197,8 @@ export function AgendaView() {
         <EmptyState
           title="Agenda livre neste dia"
           body="Crie um horário na mão ou espere a cliente marcar pela página pública."
-          actionLabel="Criar agendamento"
-          onAction={() => setCriando(true)}
+          actionLabel={podeCriar ? "Criar agendamento" : undefined}
+          onAction={podeCriar ? () => setCriando(true) : undefined}
         />
       )}
 

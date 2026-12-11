@@ -19,8 +19,14 @@ import {
 } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
+import { exigirRecurso, registrarConclusao } from "../lib/plano.ts";
 
 export const ownerRoutes = new Hono();
+
+// Venda no balcão e controle de estoque são do plano pago; a lista de
+// produtos (GET) segue liberada para leitura em qualquer plano.
+ownerRoutes.on(["POST", "PUT", "DELETE"], ["/api/owner/produtos", "/api/owner/produtos/*"], exigirRecurso("produtos"));
+ownerRoutes.post("/api/owner/agendamentos/:id/produtos", exigirRecurso("produtos"));
 
 function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
@@ -162,7 +168,10 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) {
+    if (result.codigo === "limite_plano") return c.json({ error: result.error, codigo: result.codigo }, 402);
+    return c.json({ error: result.error }, 400);
+  }
   const settings = await getSettings(tenant);
   const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estética Piloto";
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -193,6 +202,7 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
       "UPDATE agendamentos SET status = 'concluido', forma_pagamento = ?, comissao_valor = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
       [forma, comissao, id, tenant],
     );
+    await registrarConclusao(tenant, id);
     await cancelarFilaPendente(tenant, id);
   } else if (to === "cancelado") {
     await cancelBooking(tenant, id);

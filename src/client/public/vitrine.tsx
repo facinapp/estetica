@@ -1,6 +1,7 @@
 /** Página pública de uma clínica — /p/<slug>. Um link por empresa. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type Procedimento, type Profissional } from "../api";
+import { MarcaTopo, SeloFacin } from "./marca";
 
 function formatBRL(value: number): string {
   return (value ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -9,6 +10,7 @@ function formatBRL(value: number): string {
 export function Vitrine() {
   const slug = window.location.pathname.split("/p/")[1]?.split("/")[0] ?? "";
   const [nome, setNome] = useState("");
+  const [marca, setMarca] = useState<boolean | null>(null);
   const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
   const [profissionais, setProfissionais] = useState<Profissional[]>([]);
   const [erro, setErro] = useState("");
@@ -24,8 +26,9 @@ export function Vitrine() {
     setCarregando(true);
     const qs = `?tenant=${encodeURIComponent(slug)}`;
     try {
-      const loja = await api<{ nome: string; tenant: string }>("GET", `/api/public/loja${qs}`);
+      const loja = await api<{ nome: string; tenant: string; marca_facin?: boolean }>("GET", `/api/public/loja${qs}`);
       setNome(loja.nome || slug);
+      setMarca(loja.marca_facin !== false);
       const procs = await api<{ procedimentos: Procedimento[] }>("GET", `/api/public/procedimentos${qs}`);
       setProcedimentos(procs.procedimentos);
       const profs = await api<{ profissionais: Profissional[] }>("GET", `/api/public/profissionais${qs}`);
@@ -42,7 +45,7 @@ export function Vitrine() {
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
       <header style={{ padding: "24px 0 8px" }}>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
+        {marca !== false && <MarcaTopo marca={marca} style={{ margin: 0 }} />}
         <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>
           {nome || (carregando ? "..." : "Clínica")}
         </h1>
@@ -93,8 +96,8 @@ export function Vitrine() {
       ))}
 
       <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>
-        <p style={{ margin: 0 }}>estetica.facin.app é a plataforma de agendamento e gestão para clínicas de estética e sobrancelha.</p>
-        <p style={{ margin: "8px 0 0" }}>
+        <SeloFacin marca={marca} />
+        <p style={{ margin: "12px 0 0" }}>
           <a href="/privacidade" style={{ color: "#12663D" }}>Política de Privacidade</a>
         </p>
       </footer>
