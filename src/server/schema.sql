@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS agendamentos (
   sinal_valor REAL NOT NULL DEFAULT 0,
   sinal_status TEXT NOT NULL DEFAULT '',
   sinal_pix TEXT DEFAULT '',
+  uso_mes TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -227,3 +228,29 @@ CREATE TABLE IF NOT EXISTS mensagem_envios (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_mensagem_envios_tenant ON mensagem_envios(tenant_id, mensagem_id);
+-- Plano da clínica (PLG). Sem linha = plano grátis. Ativação do pago é
+-- manual (suporte) e fica registrada aqui: data, origem e quem ativou.
+CREATE TABLE IF NOT EXISTS tenant_plano (
+  tenant_id TEXT PRIMARY KEY,
+  plano TEXT NOT NULL DEFAULT 'gratis' CHECK (plano IN ('gratis', 'pago')),
+  ativado_em TEXT NOT NULL DEFAULT '',
+  origem TEXT NOT NULL DEFAULT 'manual',
+  ativado_por TEXT NOT NULL DEFAULT '',
+  observacao TEXT NOT NULL DEFAULT '',
+  usuarios_extra INTEGER NOT NULL DEFAULT 0,
+  unidades_extra INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+-- Uso mensal da métrica (atendimentos concluídos). mes = AAAA-MM em
+-- America/Sao_Paulo. teto_atingido_em abre a carência de 72h do mês.
+-- A idempotência por atendimento vive em agendamentos.uso_mes.
+CREATE TABLE IF NOT EXISTS uso_mensal (
+  tenant_id TEXT NOT NULL,
+  mes TEXT NOT NULL,
+  metrica TEXT NOT NULL DEFAULT 'atendimentos',
+  total INTEGER NOT NULL DEFAULT 0,
+  teto_atingido_em TEXT NOT NULL DEFAULT '',
+  updated_at TEXT DEFAULT (datetime('now')),
+  PRIMARY KEY (tenant_id, mes, metrica)
+);

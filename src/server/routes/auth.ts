@@ -18,7 +18,7 @@ const TENANT_TABLES = [
   "profissionais", "folgas_profissional", "procedimentos", "profissional_procedimentos",
   "clientes", "produtos", "pacotes", "pacotes_clientes", "agendamentos", "agendamento_produtos",
   "lembretes_fila", "mensagens_agendadas", "mensagem_envios",
-  "configuracoes", "owner_auth",
+  "configuracoes", "owner_auth", "tenant_plano", "uso_mensal",
 ];
 
 /** Token da conta: garante owner_auth e assina só com o jwt_secret da linha. */
