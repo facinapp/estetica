@@ -8,6 +8,7 @@ import {
 } from "../lib/plano";
 import { AnelUso, SeloPlano, useAgora } from "./plano-ui";
 import { Card, ErrorState, ScreenHeader, SkeletonList, TouchButton } from "./ui";
+import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 const ORDEM_PAGO: RecursoPago[] = ["relatorios", "caixa_periodo", "equipe", "produtos", "sem_marca"];
 
@@ -22,6 +23,7 @@ function Check(props: { ativo: boolean }) {
 }
 
 export function PlanoView(props: { nomeNegocio?: string; onIr: (tela: ScreenId) => void }) {
+  const tlp = useThelinkpays();
   const estado = usePlano();
   const agora = useAgora(30_000);
   const [erro, setErro] = useState("");
@@ -145,6 +147,8 @@ export function PlanoView(props: { nomeNegocio?: string; onIr: (tela: ScreenId) 
         </div>
       </Card>
 
+      <AssinarThelinkpays estado={tlp} />
+      {!tlp?.ligado && (<>
       <h2 class="section-title">{pago ? "Ativação" : "Como ativar o plano pago"}</h2>
       <Card>
         {pago && estado.ativacao ? (
@@ -170,6 +174,7 @@ export function PlanoView(props: { nomeNegocio?: string; onIr: (tela: ScreenId) 
           </>
         )}
       </Card>
+      </>)}
     </div>
   );
 }
