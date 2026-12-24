@@ -9,7 +9,7 @@ import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { isValidDateBR } from "../../shared/format.ts";
-import { hashPin } from "../lib/owner-crypto.ts";
+import { hashPin } from "../core/cripto.ts";
 import { PLANO_CONFIG } from "../lib/plano-config.ts";
 import {
   diaReferencia, estadoDoPlano, exigirRecurso, getPlano, limiteUsuarios, respostaRecursoBloqueado,
