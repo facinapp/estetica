@@ -76,7 +76,7 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   const { req, db } = setup();
   const { res, body } = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(res.status, 201);
-  assert.equal(body.identifier, "AGD-1");
+  assert.match(body.identifier, /^AGD-1-[2-9A-HJ-NP-Z]{6}$/);
   assert.equal(body.booking.status, "agendado");
   assert.equal(body.total, 120);
   assert.equal(body.booking.start_time, "08:00");
@@ -85,9 +85,9 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   assert.equal(body.pix_payload, "");
   assert.equal(body.credito_origem, undefined, "a resposta pública não diz se a cliente tem pacote");
   // Consulta só com o código E o telefone; sem lista por telefone.
-  const meu = await req("/api/public/agendamentos/AGD-1?telefone=(81) 99999-8888");
+  const meu = await req(`/api/public/agendamentos/${body.identifier}?telefone=(81) 99999-8888`);
   assert.equal(meu.res.status, 200);
-  assert.equal(meu.body.booking.identifier, "AGD-1");
+  assert.equal(meu.body.booking.identifier, body.identifier);
   const lista = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888");
   assert.equal(lista.res.status, 404);
 });
@@ -229,6 +229,8 @@ test("API: anamnese salva e aparece na ficha e no atendimento", async () => {
       anamnese_gestacao: "Não",
       anamnese_procedimento_anterior: "Limpeza há 2 meses",
       anamnese_observacoes: "Pele sensível",
+      // O termo da agenda não vale como consentimento na ficha: a dona confirma.
+      consentimento_cliente: true,
     }),
   });
   assert.equal(save.res.status, 200);

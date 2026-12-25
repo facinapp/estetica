@@ -5,6 +5,8 @@
  * sem webhook. O suporte ativa ou volta o plano por aqui e o D1 registra
  * data, origem ("manual") e responsável.
  *
+ * Também cria ou troca o PIN de uma clínica (PUT /api/suporte/acesso/:tenant).
+ *
  * Guarda própria: `Authorization: Bearer <FACIN_SUPORTE_TOKEN>` (segredo
  * do Worker, `wrangler secret put FACIN_SUPORTE_TOKEN`). Sem o segredo
  * configurado, a rota não existe (404). O login da clínica nunca abre esta
@@ -14,6 +16,7 @@ import { Hono, type Context, type Next } from "hono";
 import { get } from "../db.ts";
 import { DEFAULT_TENANT } from "../lib/tenancy.ts";
 import { definirPlano, estadoDoPlano, getPlano } from "../lib/plano.ts";
+import { definirAcessoPeloSuporte } from "../lib/auth.ts";
 
 export const suporteRoutes = new Hono();
 
@@ -78,4 +81,20 @@ suporteRoutes.put("/api/suporte/plano/:tenant", async (c) => {
     unidades_extra: body?.unidades_extra,
   });
   return c.json({ ok: true, registro, estado: await estadoDoPlano(tenant) });
+});
+
+/**
+ * O suporte cria ou troca o PIN de uma clínica (o piloto `default`, uma
+ * clínica antiga sem conta, ou quem ficou sem entrar): PIN de 6 a 8 dígitos.
+ * Troca também o segredo: todo token anterior da clínica deixa de valer.
+ */
+suporteRoutes.put("/api/suporte/acesso/:tenant", async (c) => {
+  const tenant = c.req.param("tenant");
+  if (!TENANT_RE.test(tenant) || !(await tenantExiste(tenant))) {
+    return c.json({ error: "Clínica não encontrada." }, 404);
+  }
+  const body = await c.req.json().catch(() => null) as { pin?: string } | null;
+  const result = await definirAcessoPeloSuporte(tenant, String(body?.pin ?? ""));
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
+  return c.json({ ok: true });
 });

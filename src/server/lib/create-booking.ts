@@ -5,8 +5,12 @@
  * e, na agenda pública, o termo marcado por quem agenda (gravado com data/
  * hora e versão em `termo_aceito_em`/`termo_versao`). O painel nunca grava
  * o termo como aceito em nome da cliente. Resolve a cliente pelo telefone
- * (cria quando não existe; só a cliente nova ganha o consentimento da
- * agenda: quem digita o telefone de outra pessoa não consente por ela).
+ * (cria quando não existe). O termo da agenda vale só para o agendamento:
+ * nunca grava o consentimento de saúde na ficha da cliente, porque quem
+ * agenda pode ter digitado o telefone de outra pessoa. A dona confirma o
+ * consentimento na ficha, na clínica, antes de gravar a anamnese.
+ * O horário é conferido livre na mesma instrução que grava o agendamento:
+ * dois pedidos em paralelo para o mesmo horário não entram os dois.
  * Agenda individual: a disponibilidade respeita a duração do procedimento
  * e não oferece horário que invada o atendimento seguinte da mesma
  * profissional. Resolve o pagamento nesta ordem: crédito de pacote válido
@@ -26,6 +30,7 @@ import { profissionalOcupada, endTimeFromDuration } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "../core/pix.ts";
 import { estadoDoPlano, mensagemLimite } from "./plano.ts";
+import { mensagemBloqueio } from "../core/limite.ts";
 
 /** Versão do termo mostrado na agenda pública (src/client/public/agendar.tsx). */
 export const TERMO_VERSAO = "2026-12";
@@ -43,6 +48,12 @@ export interface CreateBookingInput {
   /** A cliente marcou o termo na agenda pública. Só vale na origem pública. */
   termoAceito: boolean;
   origem?: string;
+  /**
+   * Limite de tentativas, contado só com o pedido já validado (erro de
+   * formulário e horário ocupado não contam). Devolve 0 ou os segundos de
+   * espera; com espera, o resultado sai com `codigo: "limite"`.
+   */
+  limite?: () => Promise<number>;
 }
 
 export interface CreateBookingResult {
@@ -172,17 +183,21 @@ export async function createBooking(
   if (await profissionalOcupada(tenant, profissional.id, input.data, input.hora, fimHora)) {
     return { ok: false, error: "Este horário já está ocupado para a profissional." };
   }
+  if (input.limite) {
+    const espera = await input.limite();
+    if (espera > 0) return { ok: false, codigo: "limite", error: mensagemBloqueio(espera) };
+  }
 
   let cliente = await get<{ id: number; name: string }>(
     "SELECT id, name FROM clientes WHERE tenant_id = ? AND phone = ?",
     [tenant, telefone],
   );
   if (!cliente) {
-    // Cliente nova pela agenda: o consentimento é dela, marcado agora.
+    // Cliente nova: sem consentimento de saúde na ficha. O termo marcado na
+    // agenda fica no agendamento; quem digitou pode não ser a titular.
     const res = await run(
-      `INSERT INTO clientes (tenant_id, name, email, phone, consentimento_em, consentimento_versao, consentimento_origem)
-       VALUES (?, ?, ?, ?, ${termoAceito ? "datetime('now')" : "''"}, ?, ?)`,
-      [tenant, nome, (input.email ?? "").trim(), telefone, termoAceito ? TERMO_VERSAO : "", termoAceito ? "agenda" : ""],
+      "INSERT INTO clientes (tenant_id, name, email, phone) VALUES (?, ?, ?, ?)",
+      [tenant, nome, (input.email ?? "").trim(), telefone],
     );
     cliente = { id: Number(res.lastInsertRowid), name: nome };
   } else if (cliente.name !== nome && !publico) {
@@ -224,21 +239,41 @@ export async function createBooking(
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";
 
   const identifier = await nextBookingIdentifier();
+  // INSERT ... SELECT ... WHERE NOT EXISTS: o horário é conferido livre na
+  // mesma instrução que grava, então dois pedidos ao mesmo tempo para o
+  // mesmo horário não entram os dois (o D1 executa cada instrução inteira).
   const res = await run(
     `INSERT INTO agendamentos (
        tenant_id, identifier, cliente_id, procedimento_id, profissional_id,
        scheduled_date, start_time, end_time, status, origem, observacoes,
        termo_aceito, termo_aceito_em, termo_versao, total, credito_origem, pacote_cliente_id,
        sinal_valor, sinal_status, sinal_pix
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, ?, ${termoAceito ? "datetime('now')" : "''"}, ?, ?, ?, ?, ?, ?, ?)`,
+     ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, ?, ${termoAceito ? "datetime('now')" : "''"}, ?, ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM agendamentos
+         WHERE tenant_id = ? AND profissional_id = ? AND scheduled_date = ?
+           AND status IN ('agendado', 'confirmado', 'concluido')
+           AND start_time < ? AND end_time > ?
+       )`,
     [
       tenant, identifier, cliente.id, procedimento.id, profissional.id,
       input.data, input.hora, fimHora,
       input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(),
       termoAceito ? 1 : 0, termoAceito ? TERMO_VERSAO : "",
       total, creditoOrigem, pacoteClienteId, sinalValor, sinalStatus, sinalPix,
+      tenant, profissional.id, input.data, fimHora, input.hora,
     ],
   );
+  if (!res.changes) {
+    // Outro pedido levou o horário no meio: devolve o crédito debitado.
+    if (pacoteClienteId) {
+      await run(
+        "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes + 1 WHERE id = ? AND tenant_id = ?",
+        [pacoteClienteId, tenant],
+      );
+    }
+    return { ok: false, error: "Este horário já está ocupado para a profissional." };
+  }
   const bookingId = Number(res.lastInsertRowid);
   return {
     ok: true,

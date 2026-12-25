@@ -194,7 +194,7 @@ test("PLG: fim da carência bloqueia só novo agendamento; o resto segue", async
   assert.equal((await req("/api/owner/agendamentos")).res.status, 200, "leitura nunca trava");
   assert.equal((await req("/api/owner/resumo")).res.status, 200);
   const anamnese = await req(`/api/owner/clientes/${clienteId}/anamnese`, {
-    method: "PUT", body: JSON.stringify({ anamnese_alergias: "Dipirona" }),
+    method: "PUT", body: JSON.stringify({ anamnese_alergias: "Dipirona", consentimento_cliente: true }),
   });
   assert.equal(anamnese.res.status, 200, "anamnese sempre liberada");
   assert.equal((await req(`/api/owner/clientes/${clienteId}/ficha`)).body.cliente.anamnese_alergias, "Dipirona");
@@ -290,7 +290,8 @@ test("PLG: grátis tem 1 acesso ao painel; pago abre acessos extras contratados"
   const equipe = await req("/api/owner/equipe", undefined, a.h);
   assert.equal(equipe.body.usados, 1);
   assert.equal(equipe.body.limite, 1);
-  const nova = JSON.stringify({ nome: "Esteticista", email: "esteticista@clinica.com", senha: "senha123" });
+  // Só a dona cria acesso: com a senha dela (um token sozinho não basta).
+  const nova = JSON.stringify({ nome: "Esteticista", email: "esteticista@clinica.com", senha: "senha123", senha_dona: "senha123" });
   const bloqueado = await req("/api/owner/equipe", { method: "POST", body: nova }, a.h);
   assert.equal(bloqueado.res.status, 402);
   assert.equal(bloqueado.body.recurso, "equipe");

@@ -13,9 +13,12 @@
 --  - Troca de endereço registrada (só uma vez, antes do plano pago).
 --  - Tabela de tentativas para o limite de login, de cadastro e das rotas
 --    públicas.
---  - Toda clínica com acesso (`owner_auth`) ganha a linha em `tenants`:
---    clínicas do piloto antigo (setup de PIN) não tinham, e o endereço delas
---    parecia livre para um cadastro novo.
+--  - Toda clínica com acesso (`owner_auth`) ou conta (`tenant_contas`)
+--    ganha a linha em `tenants`: clínicas do piloto antigo (setup de PIN)
+--    não tinham, e o endereço delas parecia livre para um cadastro novo.
+--    Clínicas só com dados (sem acesso nem conta) ficam de fora de
+--    propósito: o código antigo criava linhas para qualquer ?tenant=; olhe a
+--    lista do roteiro e crie à mão as que forem de verdade.
 --  - Endereços antigos guardados (`tenant_slugs_antigos`): depois da troca,
 --    ninguém se cadastra no endereço velho.
 --  - LGPD (dado de saúde, art. 11): consentimento da cliente com data/hora,
@@ -38,3 +41,4 @@ ALTER TABLE clientes ADD COLUMN consentimento_origem TEXT NOT NULL DEFAULT '';
 UPDATE agendamentos SET termo_aceito = 0 WHERE origem <> 'agendamento_publico';
 CREATE TABLE IF NOT EXISTS tenant_slugs_antigos (slug TEXT PRIMARY KEY, tenant_id TEXT NOT NULL DEFAULT '', trocado_em TEXT DEFAULT (datetime('now')));
 INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT tenant_id, '', '' FROM owner_auth WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT DISTINCT tenant_id, '', '' FROM tenant_contas WHERE tenant_id <> 'default' AND tenant_id NOT IN (SELECT tenant_id FROM tenants);

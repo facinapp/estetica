@@ -205,15 +205,24 @@ authRoutes.post("/api/auth/google", async (c) => {
   const claims = await verificarIdTokenGoogle(clientId, String(body?.id_token ?? ""));
   if (!claims) return c.json({ error: "Não consegui confirmar sua conta Google — tente de novo." }, 401);
   // Entra pela conta já ligada a este Google (google_sub), nunca só pelo e-mail.
-  const ligada = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
+  const ligada = await get<{ tenant_id: string; email: string }>(
+    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
   ).catch(() => null);
   if (ligada) {
+    // O código antigo gravava o google_sub de um token sem assinatura: quem
+    // plantou o próprio id na conta de outra pessoa entraria como ela com o
+    // Google verdadeiro dele. O e-mail do Google tem de ser o da conta.
+    if (String(ligada.email ?? "").trim().toLowerCase() !== String(claims.email ?? "").trim().toLowerCase()) {
+      return c.json({
+        error: "Esta conta Google não é a da conta da clínica. Entre com e-mail e senha.",
+        codigo: "google_outro_email",
+      }, 409);
+    }
     const token = await issueToken(ligada.tenant_id);
     return c.json({ ok: true, token, tenant: ligada.tenant_id });
   }
   const porEmail = await get<{ tenant_id: string; senha_hash: string; google_sub: string }>(
-    "SELECT tenant_id, senha_hash, COALESCE(google_sub, '') AS google_sub FROM tenant_contas WHERE email = ?", [claims.email],
+    "SELECT tenant_id, senha_hash, COALESCE(google_sub, '') AS google_sub FROM tenant_contas WHERE email = ?", [String(claims.email).toLowerCase()],
   ).catch(() => null);
   if (porEmail) {
     // O cadastro não confirma o e-mail: quem cadastrou o e-mail de outra
@@ -256,6 +265,9 @@ authRoutes.post("/api/auth/slug", async (c) => {
   const slug = String(body?.slug ?? "").trim().toLowerCase();
   if (!isValidTenantSlug(slug)) return c.json({ error: "Slug inválido. Use letras minúsculas, números e hífen." }, 400);
   if (slug === tenant) return c.json({ error: "Este já é o endereço da clínica." }, 400);
+  // O piloto `default` (raiz do app) não troca: a raiz voltaria a mostrar um
+  // `default` novo, semeado e com o Pix do Worker.
+  if (tenant === "default") return c.json({ error: "O endereço do piloto é trocado pelo suporte." }, 403);
   const atual = await get<{ slug_trocado_em: string }>(
     "SELECT slug_trocado_em FROM tenants WHERE tenant_id = ?", [tenant],
   ).catch(() => null);
@@ -273,7 +285,15 @@ authRoutes.post("/api/auth/slug", async (c) => {
   for (const table of TABELAS_SOLTAS) {
     await run(`DELETE FROM ${table} WHERE tenant_id = ?`, [slug]);
   }
-  await run("UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?", [slug, tenant]);
+  // Uma troca só: o UPDATE confere que ainda não trocou, numa instrução.
+  // Duas trocas em paralelo para endereços diferentes não dividem a clínica.
+  const troca = await run(
+    "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ? AND slug_trocado_em = ''",
+    [slug, tenant],
+  ).catch(() => ({ changes: 0 }));
+  if (!troca.changes) {
+    return c.json({ error: "O endereço já foi trocado uma vez. Para trocar de novo, fale com o suporte." }, 409);
+  }
   for (const table of TABELAS_DO_TENANT) {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]);
   }

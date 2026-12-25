@@ -15,7 +15,7 @@
  * este tenant no claim.
  */
 import { get, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, generateJwtSecret } from "../core/cripto.ts";
+import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, isValidPinNovo, generateJwtSecret } from "../core/cripto.ts";
 import { tenantId, DEFAULT_TENANT } from "./tenancy.ts";
 
 export interface OwnerClaims {
@@ -45,16 +45,38 @@ export async function ownerHasPin(_c: unknown, tenant: string): Promise<boolean>
   return row !== null && row.pin_hash !== "";
 }
 
+/** Comparação do segredo do suporte sem vazar o tamanho do acerto pelo tempo. */
+function iguaisEmTempoConstante(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
 /**
- * Primeiro PIN do tenant piloto (`default`), só numa instalação nova, quando
- * ainda não existe nenhuma linha em `owner_auth`. Clínicas de verdade nascem no
- * cadastro já com a linha criada, então nunca passam por aqui, e ninguém
- * "reserva" ou toma uma clínica criando um PIN para ele.
+ * O pedido traz o segredo do suporte (`x-facin-suporte: <FACIN_SUPORTE_TOKEN>`)?
+ * Sem o segredo configurado (ou curto), nunca.
  */
-export async function podeCriarPrimeiroPin(tenant: string): Promise<boolean> {
-  if (tenant !== DEFAULT_TENANT) return false;
-  const any = await get<{ count: number }>("SELECT COUNT(*) as count FROM owner_auth").catch(() => null);
-  return (any?.count ?? 0) === 0;
+export function pedidoDoSuporte(
+  c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
+): boolean {
+  const segredo = String(c.env?.FACIN_SUPORTE_TOKEN ?? "");
+  if (segredo.length < 24) return false;
+  const enviado = c.req?.header?.("x-facin-suporte") ?? "";
+  return !!enviado && iguaisEmTempoConstante(enviado, segredo);
+}
+
+/**
+ * Primeiro PIN do tenant piloto (`default`): só o suporte, com o segredo
+ * `FACIN_SUPORTE_TOKEN` no header `x-facin-suporte`, e só enquanto o
+ * `default` não tem linha em `owner_auth`. Antes, numa instalação nova, o
+ * primeiro visitante anônimo criava o PIN do piloto. Clínicas de verdade
+ * nascem no cadastro já com a linha criada e nunca passam por aqui.
+ */
+export async function podeCriarPrimeiroPin(tenant: string, doSuporte: boolean): Promise<boolean> {
+  if (tenant !== DEFAULT_TENANT || !doSuporte) return false;
+  return !(await getOwnerAuth(tenant));
 }
 
 /**
@@ -66,12 +88,13 @@ export async function setupOwnerPin(
   _c: unknown,
   tenant: string,
   pin: string,
+  doSuporte = false,
 ): Promise<{ ok: boolean; status?: 400 | 404 | 409; error?: string }> {
-  if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso desta clínica já está criado — entre com o PIN ou com a conta." };
-  if (!(await podeCriarPrimeiroPin(tenant))) {
+  if (!(await podeCriarPrimeiroPin(tenant, doSuporte))) {
+    if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso desta clínica já está criado — entre com o PIN ou com a conta." };
     return { ok: false, status: 404, error: "Clínica não encontrada. Para criar a sua, faça o cadastro com e-mail e senha." };
   }
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)",
     [tenant, await hashPin(pin), generateJwtSecret()],
@@ -131,20 +154,77 @@ export async function requireOwnerStrict(
 }
 
 /**
- * PIN de uma clínica que entrou pela conta (e-mail/Google): só com o token do
- * dono, e só quando ainda não há PIN. Trocar um PIN existente fica com o
- * suporte.
+ * A conta da dona: a primeira conta da clínica (a do cadastro). Os acessos
+ * da equipe vêm depois e assinam com o mesmo segredo, então o token sozinho
+ * não diz quem é quem; o que separa a dona é a senha dela.
  */
-export async function criarPinDaConta(
+export async function contaDaDona(tenant: string): Promise<{ id: number; email: string; senha_hash: string } | null> {
+  const row = await get<{ id: number; email: string; senha_hash: string }>(
+    "SELECT id, email, senha_hash FROM tenant_contas WHERE tenant_id = ? ORDER BY id LIMIT 1", [tenant],
+  ).catch(() => null);
+  return row ?? null;
+}
+
+/**
+ * Confirma que quem pede é a dona: a senha da conta da dona ou, numa clínica
+ * sem conta (piloto só com PIN), o PIN atual. Token de equipe não passa: a
+ * equipe sabe a própria senha, não a da dona.
+ */
+export async function confirmarDona(
+  tenant: string,
+  prova: { senha?: string; pinAtual?: string },
+): Promise<{ ok: boolean; status?: 403 | 409; error?: string }> {
+  const dona = await contaDaDona(tenant);
+  if (dona) {
+    if (!dona.senha_hash) {
+      return { ok: false, status: 409, error: "A conta da dona entra pelo Google e não tem senha. Fale com o suporte para trocar o PIN." };
+    }
+    if (prova.senha && (await verifyPin(prova.senha, dona.senha_hash))) return { ok: true };
+    return { ok: false, status: 403, error: "Senha da dona incorreta." };
+  }
+  const row = await getOwnerAuth(tenant);
+  if (row?.pin_hash && prova.pinAtual && (await verifyPin(prova.pinAtual, row.pin_hash))) return { ok: true };
+  return { ok: false, status: 403, error: "PIN atual incorreto." };
+}
+
+/**
+ * Cria ou troca o PIN da clínica, logada e com a prova de que é a dona
+ * (`confirmarDona`). PIN novo de 6 a 8 dígitos (os antigos de 4 continuam
+ * entrando até a troca). Troca também o `jwt_secret`: todo token anterior,
+ * inclusive o de quem conhecia o PIN velho, para de valer. Devolve o token
+ * novo de quem trocou.
+ */
+export async function definirPinDaDona(
+  tenant: string,
+  pinNovo: string,
+  prova: { senha?: string; pinAtual?: string },
+): Promise<{ ok: boolean; status?: 400 | 403 | 409; error?: string; token?: string }> {
+  if (!isValidPinNovo(pinNovo)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
+  const dona = await confirmarDona(tenant, prova);
+  if (!dona.ok) return { ok: false, status: dona.status, error: dona.error };
+  const segredo = generateJwtSecret();
+  const res = await run(
+    "UPDATE owner_auth SET pin_hash = ?, jwt_secret = ?, updated_at = datetime('now') WHERE tenant_id = ?",
+    [await hashPin(pinNovo), segredo, tenant],
+  );
+  if (!res.changes) return { ok: false, status: 409, error: "Acesso da clínica não encontrado. Fale com o suporte." };
+  return { ok: true, token: await signOwnerToken(segredo, tenant, 24 * 60 * 60) };
+}
+
+/**
+ * O suporte cria ou troca o PIN de uma clínica (o piloto, ou quem ficou sem
+ * entrar). Troca também o `jwt_secret`: todo token anterior deixa de valer.
+ */
+export async function definirAcessoPeloSuporte(
   tenant: string,
   pin: string,
-): Promise<{ ok: boolean; status?: 400 | 409; error?: string }> {
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
-  const res = await run(
-    "UPDATE owner_auth SET pin_hash = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ''",
-    [await hashPin(pin), tenant],
+): Promise<{ ok: boolean; status?: 400; error?: string }> {
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
+  await run(
+    `INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)
+     ON CONFLICT(tenant_id) DO UPDATE SET pin_hash = excluded.pin_hash, jwt_secret = excluded.jwt_secret, updated_at = datetime('now')`,
+    [tenant, await hashPin(pin), generateJwtSecret()],
   );
-  if (!res.changes) return { ok: false, status: 409, error: "PIN já criado para esta clínica." };
   return { ok: true };
 }
 

@@ -13,6 +13,7 @@ import { bindDatabase, run } from "./db.ts";
 const ACCESS_ENV = {
   CF_ACCESS_TEAM_DOMAIN: "facin.cloudflareaccess.com",
   CF_ACCESS_AUD: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+  FACIN_SUPORTE_TOKEN: "token-do-suporte-com-mais-de-24-caracteres",
 };
 
 function setup(envExtra: Record<string, unknown> = {}) {
@@ -97,13 +98,13 @@ test("owner-strict: token de sessão por PIN → 200 (CF_ACCESS_* no ambiente n�
   const { req } = setup(ACCESS_ENV);
   const setupPin = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
-  });
-  // Instalação nova: o primeiro PIN do piloto `default` ainda é criado sem login.
+    body: JSON.stringify({ pin: "432198" }),
+  }, { "x-facin-suporte": ACCESS_ENV.FACIN_SUPORTE_TOKEN });
+  // Instalação nova: o primeiro PIN do piloto `default` só com o segredo do suporte.
   assert.equal(setupPin.res.status, 200, JSON.stringify(setupPin.body));
   const login = await req("/api/owner/login", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
+    body: JSON.stringify({ pin: "432198" }),
   });
   assert.equal(login.res.status, 200, JSON.stringify(login.body));
   const token = login.body.token as string;

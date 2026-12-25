@@ -95,14 +95,17 @@ test("setup: PIN de outra clínica dá 404; clínica cadastrada sem token não g
   assert.equal(row.pin_hash, "", "o PIN da clínica foi gravado sem login");
   const login = await req("POST", "/api/owner/login", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
   assert.equal(login.status, 401);
-  // Com a instalação já tendo acesso, o `default` também não cria PIN sem token.
-  const piloto = await req("POST", "/api/owner/setup", { pin: "1234" });
+  // Sem o segredo do suporte, o `default` também não cria PIN sem token.
+  const piloto = await req("POST", "/api/owner/setup", { pin: "123456" });
   assert.equal(piloto.status, 404);
-  // Logada na conta, a dona cria o PIN dela (uma vez).
-  const daDona = await req("POST", "/api/owner/setup", { pin: "8642" }, vitima.auth);
+  // Logada na conta e com a senha dela, a dona cria o PIN (6 a 8 dígitos).
+  const daDona = await req("POST", "/api/owner/setup", { pin: "864213", senha: "senha123" }, vitima.auth);
   assert.equal(daDona.status, 200, JSON.stringify(daDona.body));
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "1111" }, vitima.auth)).status, 409);
-  assert.equal((await req("POST", "/api/owner/login", { pin: "8642" }, { "x-facin-tenant": vitima.tenant })).status, 200);
+  // O segredo girou: o token antigo caiu; sem a senha, o token novo não troca o PIN.
+  const novo = { authorization: `Bearer ${daDona.body.token}`, "x-facin-tenant": vitima.tenant };
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "111111" }, vitima.auth)).status, 409);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "111111" }, novo)).status, 403);
+  assert.equal((await req("POST", "/api/owner/login", { pin: "864213" }, { "x-facin-tenant": vitima.tenant })).status, 200);
 });
 
 test("guarda: sem token é 401 mesmo sem PIN; token de outra clínica também", async () => {
@@ -125,13 +128,13 @@ test("guarda: sem token é 401 mesmo sem PIN; token de outra clínica também", 
 });
 
 test("limite: 5 PINs errados bloqueiam o 6º, até o certo; senha e cadastro também", async () => {
-  const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: SUPORTE });
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246813" }, { "x-facin-suporte": SUPORTE })).status, 200);
   for (let i = 0; i < 5; i++) {
-    const r = await req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": "203.0.113.9" });
+    const r = await req("POST", "/api/owner/login", { pin: "111111" }, { "cf-connecting-ip": "203.0.113.9" });
     assert.equal(r.status, 401);
   }
-  const bloqueado = await req("POST", "/api/owner/login", { pin: "2468" }, { "cf-connecting-ip": "203.0.113.10" });
+  const bloqueado = await req("POST", "/api/owner/login", { pin: "246813" }, { "cf-connecting-ip": "203.0.113.10" });
   assert.equal(bloqueado.status, 429);
   assert.match(String(bloqueado.body.error), /tentativas|minuto/i);
 
@@ -226,7 +229,7 @@ test("público: anamnese, observações e nome da cliente nunca saem pelas rotas
   const anamnese = await req("PUT", `/api/owner/clientes/${cliente.id}/anamnese`, {
     anamnese_alergias: "alergia-a-latex", anamnese_acido_remedio: "isotretinoina-oral",
     anamnese_gestacao: "gestante-12-semanas", anamnese_procedimento_anterior: "peeling-anterior",
-    anamnese_observacoes: "pele-sensivel-segredo",
+    anamnese_observacoes: "pele-sensivel-segredo", consentimento_cliente: true,
   }, loja.auth);
   assert.equal(anamnese.status, 200, JSON.stringify(anamnese.body));
 
@@ -267,7 +270,7 @@ test("público: anamnese, observações e nome da cliente nunca saem pelas rotas
   semVazamento("remarcar", remarcado.body);
 
   // Sem o código certo, o telefone sozinho não remarca nem cancela.
-  const semCodigo = await req("POST", `/api/public/agendamentos/AGD-999/cancelar?tenant=${loja.tenant}`, { telefone });
+  const semCodigo = await req("POST", `/api/public/agendamentos/AGD-999-ABCDEF/cancelar?tenant=${loja.tenant}`, { telefone });
   assert.equal(semCodigo.status, 404);
   const outroTelefone = await req("POST", `/api/public/agendamentos/${primeira.body.identifier}/cancelar?tenant=${loja.tenant}`, {
     telefone: "(81) 91111-2222",
@@ -443,8 +446,8 @@ test("endereço (M3): o endereço antigo não volta a ficar livre depois da troc
 });
 
 test("limite: 30 PINs errados em paralelo, no máximo 5 passam do limite; cadastros com e-mail repetido também param (M5)", async () => {
-  const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: SUPORTE });
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246813" }, { "x-facin-suporte": SUPORTE })).status, 200);
   const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
     req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": `203.0.113.${100 + i}` })));
   const naoBarrados = respostas.filter((r) => r.status !== 429).length;
@@ -530,35 +533,38 @@ test("pacote (A3/A4): a agenda pública não gasta o pacote; no painel, 1 crédi
   assert.equal(novo.n, 0);
 });
 
-test("limite público (M1/B3): 10 agendamentos por hora por IP e clínica; consulta 10 em 15 min; clínica inventada 404 sem criar linhas", async () => {
+test("limite público (M1/B3): 30 agendamentos por hora por IP e clínica; consulta 20 em 15 min; clínica inventada 404 sem criar linhas", async () => {
   const { req, sqlite } = setup();
   const loja = await criarClinica(req, "Clínica Lotada");
   const { procedimento, profissional } = await primeiros(req, loja.tenant);
   const dia = proximoDiaUtil(3);
+  // 9 horários por dia útil (08h a 16h); dias distintos.
+  const dias: string[] = [];
+  for (let k = 3; dias.length < 4; k++) { const d = proximoDiaUtil(k); if (!dias.includes(d)) dias.push(d); }
   const status: number[] = [];
-  for (let i = 0; i < 11; i++) {
+  for (let i = 0; i < 31; i++) {
     const r = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
       nome: `Cliente ${i}`, telefone: `(81) 9${String(70000000 + i)}`, procedimento_id: procedimento, profissional_id: profissional,
-      data: dia, hora: `${String(8 + i).padStart(2, "0")}:00`, termo_aceito: true,
+      data: dias[Math.floor(i / 9)], hora: `${String(8 + (i % 9)).padStart(2, "0")}:00`, termo_aceito: true,
     }, { "cf-connecting-ip": "203.0.113.200" });
     status.push(r.status);
   }
   assert.equal(status.filter((s) => s === 429).length, 1, JSON.stringify(status));
-  assert.equal(status[10], 429);
+  assert.equal(status[30], 429);
   // Outro IP segue agendando: de fora, ninguém trava a agenda da clínica.
   const outroIp = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
     nome: "Outra", telefone: "(81) 96666-0000", procedimento_id: procedimento, profissional_id: profissional,
-    data: proximoDiaUtil(4), hora: "08:00", termo_aceito: true,
+    data: dias[3], hora: "15:00", termo_aceito: true,
   }, { "cf-connecting-ip": "203.0.113.201" });
   assert.equal(outroIp.status, 201, JSON.stringify(outroIp.body));
 
   const consultas: number[] = [];
-  for (let i = 0; i < 11; i++) {
-    consultas.push((await req("GET", `/api/public/agendamentos/AGD-${900 + i}?telefone=81911112222&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.202" })).status);
+  for (let i = 0; i < 21; i++) {
+    consultas.push((await req("GET", `/api/public/agendamentos/AGD-${900 + i}-ABCDEF?telefone=81911112222&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.202" })).status);
   }
-  assert.deepEqual(consultas.slice(0, 10), Array(10).fill(404));
-  assert.equal(consultas[10], 429);
-  const cancelar = await req("POST", `/api/public/agendamentos/AGD-1/cancelar?tenant=${loja.tenant}`, { telefone: "81911112222" }, { "cf-connecting-ip": "203.0.113.202" });
+  assert.deepEqual(consultas.slice(0, 20), Array(20).fill(404));
+  assert.equal(consultas[20], 429);
+  const cancelar = await req("POST", `/api/public/agendamentos/AGD-1-ABCDEF/cancelar?tenant=${loja.tenant}`, { telefone: "81911112222" }, { "cf-connecting-ip": "203.0.113.202" });
   assert.equal(cancelar.status, 429);
 
   const linhas = () => ["tenant_plano", "uso_mensal", "clientes", "agendamentos", "configuracoes"].map((t) =>
@@ -575,7 +581,7 @@ test("limite público (M1/B3): 10 agendamentos por hora por IP e clínica; consu
   assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM tentativas_login WHERE chave LIKE '%nao-existe%'").get() as { n: number }).n, 0);
 });
 
-test("LGPD (A5): consentimento com data/hora só da própria cliente; o painel e a agenda com telefone alheio não consentem por ela", async () => {
+test("LGPD (A5/N3): termo com data/hora no agendamento; nem o painel nem a agenda consentem na ficha pela cliente", async () => {
   const { req, sqlite } = setup();
   const loja = await criarClinica(req, "Clínica Termo");
   const { procedimento, profissional } = await primeiros(req, loja.tenant);
@@ -593,9 +599,11 @@ test("LGPD (A5): consentimento com data/hora só da própria cliente; o painel e
   assert.equal(ag.termo_aceito, 1);
   assert.match(String(ag.termo_aceito_em), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
   assert.ok(ag.termo_versao);
+  // N3: o termo da agenda fica no agendamento; a ficha da cliente não ganha
+  // consentimento de saúde (quem agendou pode não ser a titular).
   const nova = sqlite.prepare("SELECT consentimento_em, consentimento_origem FROM clientes WHERE phone = '81944440001'").get() as Record<string, string>;
-  assert.ok(nova.consentimento_em);
-  assert.equal(nova.consentimento_origem, "agenda");
+  assert.equal(nova.consentimento_em, "");
+  assert.equal(nova.consentimento_origem, "");
 
   // Cliente cadastrada pela dona: nem o painel nem uma estranha na agenda pública consentem por ela.
   const painel = await req("POST", "/api/owner/agendamentos", {
@@ -640,7 +648,7 @@ test("LGPD (A5): a dona exporta todos os dados da cliente em JSON e exclui tudo,
   const cliente = sqlite.prepare("SELECT id FROM clientes WHERE phone = '81933330001'").get() as { id: number };
   const ag = sqlite.prepare("SELECT id FROM agendamentos WHERE identifier = ?").get(pub.body.identifier) as { id: number };
   await req("PATCH", `/api/owner/agendamentos/${ag.id}/atendimento`, { observacoes: "gestante, usa roacutan", produtos_usados: "ácido" }, loja.auth);
-  await req("PUT", `/api/owner/clientes/${cliente.id}/anamnese`, { anamnese_alergias: "dipirona" }, loja.auth);
+  await req("PUT", `/api/owner/clientes/${cliente.id}/anamnese`, { anamnese_alergias: "dipirona", consentimento_cliente: true }, loja.auth);
   const pacote = sqlite.prepare("SELECT id FROM pacotes WHERE tenant_id = ? LIMIT 1").get(loja.tenant) as { id: number };
   await req("POST", `/api/owner/clientes/${cliente.id}/pacote`, { pacote_id: pacote.id, forma_pagamento: "pix" }, loja.auth);
   const msg = sqlite.prepare("INSERT INTO mensagens_agendadas (tenant_id, titulo, mensagem) VALUES (?, 'Promo', 'Oi')").run(loja.tenant);
@@ -685,7 +693,7 @@ test("equipe: quem é removido perde a sessão na hora; quem removeu recebe toke
   const { req } = setup({ FACIN_SUPORTE_TOKEN: SUPORTE });
   const loja = await criarClinica(req, "Clínica Equipe");
   await req("PUT", `/api/suporte/plano/${loja.tenant}`, { plano: "pago", ativado_por: "suporte", usuarios_extra: 1 }, { authorization: `Bearer ${SUPORTE}` });
-  const add = await req("POST", "/api/owner/equipe", { nome: "Recepção", email: "recepcao@x.com", senha: "senha123" }, loja.auth);
+  const add = await req("POST", "/api/owner/equipe", { nome: "Recepção", email: "recepcao@x.com", senha: "senha123", senha_dona: "senha123" }, loja.auth);
   assert.equal(add.status, 201, JSON.stringify(add.body));
   const login = await req("POST", "/api/auth/login", { email: "recepcao@x.com", senha: "senha123" });
   assert.equal(login.status, 200);

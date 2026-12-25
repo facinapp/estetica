@@ -11,10 +11,10 @@
  * dona atende os direitos do titular (art. 18): exporta todos os dados de
  * uma cliente em JSON e exclui a cliente com tudo o que é dela.
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
+import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, definirPinDaDona, pedidoDoSuporte } from "../lib/auth.ts";
 import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking, TERMO_VERSAO } from "../lib/create-booking.ts";
@@ -45,26 +45,50 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 
 /* ---------- PIN da dona ---------- */
 
-// Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
-// instalação nova. Uma clínica cadastrada só cria o PIN já logada na conta.
+// Sem token, o setup só cria o primeiro PIN do piloto (`default`), e só com
+// o segredo do suporte (header `x-facin-suporte`); sem ele, 404. Logada, a
+// clínica cria ou troca o PIN em POST /api/owner/pin, com a senha da dona.
 ownerRoutes.post("/api/owner/setup", async (c) => {
   const tenant = tenantId(c);
-  const body = await c.req.json().catch(() => null) as { pin?: string } | null;
+  const body = await c.req.json().catch(() => null) as { pin?: string; senha?: string; pin_atual?: string } | null;
   const pin = String(body?.pin ?? "");
-  if (await requireOwner(c as never)) {
-    const result = await criarPinDaConta(tenant, pin);
-    if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
-    return c.json({ ok: true });
-  }
+  if (await requireOwner(c as never)) return trocarPin(c, tenant, pin, body ?? {});
+  const doSuporte = pedidoDoSuporte(c as never);
+  if (!doSuporte && tenant === "default") return c.json({ error: "Clínica não encontrada." }, 404);
   if (await ownerHasPin(c, tenant)) {
     return c.json({ error: "PIN já criado para esta clínica — entre com o PIN." }, 409);
   }
-  const result = await setupOwnerPin(c, tenant, pin);
+  const result = await setupOwnerPin(c, tenant, pin, doSuporte);
   if (!result.ok) {
     if (result.status === 409) return c.json({ error: "Entre com a conta da clínica para criar o PIN." }, 401);
     return c.json({ error: result.error }, result.status ?? 400);
   }
   return c.json({ ok: true });
+});
+
+/**
+ * Criar ou trocar o PIN, logada: PIN novo de 6 a 8 dígitos e a senha da
+ * conta da dona (ou, sem conta, o PIN atual). Um acesso da equipe não sabe
+ * a senha da dona e não cria nem troca o PIN. Troca o segredo da clínica:
+ * os outros tokens caem; quem trocou recebe um token novo.
+ */
+async function trocarPin(
+  c: Context, tenant: string, pinNovo: string, prova: { senha?: string; pin_atual?: string },
+) {
+  // A senha da dona (ou o PIN atual) é conferida aqui: conta como tentativa de login.
+  const chaveConta = `pin:${tenant}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const result = await definirPinDaDona(tenant, pinNovo, { senha: prova.senha, pinAtual: prova.pin_atual });
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
+  await limparTentativas(chaveConta);
+  return c.json({ ok: true, token: result.token });
+}
+
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  if (!(await guard(c as never))) return c.json({ error: "Login necessário." }, 401);
+  const body = await c.req.json().catch(() => null) as { pin_novo?: string; senha?: string; pin_atual?: string } | null;
+  return trocarPin(c, tenantId(c as never), String(body?.pin_novo ?? ""), body ?? {});
 });
 
 ownerRoutes.post("/api/owner/login", async (c) => {
