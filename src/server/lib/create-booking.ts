@@ -1,12 +1,19 @@
 /**
  * Criação de agendamento — a regra de negócio central da estética.
  *
- * Valida: nome, telefone com DDD, procedimento, profissional, data e hora,
- * termo aceito. Resolve a cliente pelo telefone (cria quando não existe).
+ * Valida: nome, telefone com DDD, procedimento, profissional, data e hora
+ * e, na agenda pública, o termo marcado por quem agenda (gravado com data/
+ * hora e versão em `termo_aceito_em`/`termo_versao`). O painel nunca grava
+ * o termo como aceito em nome da cliente. Resolve a cliente pelo telefone
+ * (cria quando não existe; só a cliente nova ganha o consentimento da
+ * agenda: quem digita o telefone de outra pessoa não consente por ela).
  * Agenda individual: a disponibilidade respeita a duração do procedimento
  * e não oferece horário que invada o atendimento seguinte da mesma
  * profissional. Resolve o pagamento nesta ordem: crédito de pacote válido
- * -> avulso (preço do procedimento). Sinal via Pix conforme as
+ * (SÓ no painel, debitado numa instrução que confere o saldo, então dois
+ * agendamentos ao mesmo tempo não usam o mesmo crédito) -> avulso (preço do
+ * procedimento). A agenda pública nunca usa crédito de pacote: sem login,
+ * qualquer um que soubesse o telefone gastaria o pacote da cliente. Sinal via Pix conforme as
  * configurações, na chave Pix da própria clínica (sem chave, o
  * agendamento segue com sinal_status=isento). FACIN_PIX_* do Worker só vale
  * para o tenant piloto.
@@ -20,6 +27,9 @@ import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "../core/pix.ts";
 import { estadoDoPlano, mensagemLimite } from "./plano.ts";
 
+/** Versão do termo mostrado na agenda pública (src/client/public/agendar.tsx). */
+export const TERMO_VERSAO = "2026-12";
+
 export interface CreateBookingInput {
   tenant: string;
   nome: string;
@@ -30,6 +40,7 @@ export interface CreateBookingInput {
   data: string;
   hora: string;
   observacoes?: string;
+  /** A cliente marcou o termo na agenda pública. Só vale na origem pública. */
   termoAceito: boolean;
   origem?: string;
 }
@@ -108,7 +119,11 @@ export async function createBooking(
   const telefone = digitsOnly(input.telefone ?? "");
   if (nome.length < 2) return { ok: false, error: "Informe o nome completo." };
   if (!isValidPhoneBR(telefone)) return { ok: false, error: "Informe o telefone com DDD." };
-  if (!input.termoAceito) return { ok: false, error: "É preciso aceitar o termo de responsabilidade." };
+  const publico = (input.origem ?? "agendamento_publico") === "agendamento_publico";
+  if (publico && input.termoAceito !== true) {
+    return { ok: false, error: "É preciso aceitar o termo de responsabilidade e de uso dos dados." };
+  }
+  const termoAceito = publico && input.termoAceito === true;
   if (!Number.isInteger(input.procedimentoId) || input.procedimentoId <= 0) {
     return { ok: false, error: "Escolha o procedimento." };
   }
@@ -163,12 +178,14 @@ export async function createBooking(
     [tenant, telefone],
   );
   if (!cliente) {
+    // Cliente nova pela agenda: o consentimento é dela, marcado agora.
     const res = await run(
-      "INSERT INTO clientes (tenant_id, name, email, phone) VALUES (?, ?, ?, ?)",
-      [tenant, nome, (input.email ?? "").trim(), telefone],
+      `INSERT INTO clientes (tenant_id, name, email, phone, consentimento_em, consentimento_versao, consentimento_origem)
+       VALUES (?, ?, ?, ?, ${termoAceito ? "datetime('now')" : "''"}, ?, ?)`,
+      [tenant, nome, (input.email ?? "").trim(), telefone, termoAceito ? TERMO_VERSAO : "", termoAceito ? "agenda" : ""],
     );
     cliente = { id: Number(res.lastInsertRowid), name: nome };
-  } else if (cliente.name !== nome && input.origem && input.origem !== "agendamento_publico") {
+  } else if (cliente.name !== nome && !publico) {
     // Só a dona corrige o nome de uma cliente já cadastrada. Pela agenda
     // pública, quem digita o telefone de outra pessoa não troca o nome dela.
     await run("UPDATE clientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, cliente.id, tenant]);
@@ -177,10 +194,23 @@ export async function createBooking(
   const hojeISO = now.toISOString().slice(0, 10);
   let creditoOrigem = "avulso";
   let total = procedimento.price;
-  const pacoteUsado = await pacoteComCredito(tenant, cliente.id, hojeISO);
-  if (pacoteUsado) {
-    creditoOrigem = "pacote";
-    total = 0;
+  let pacoteClienteId = 0;
+  if (!publico) {
+    // Debita primeiro, conferindo o saldo na mesma instrução: só um pedido
+    // leva o último crédito, mesmo com vários ao mesmo tempo.
+    const pacote = await pacoteComCredito(tenant, cliente.id, hojeISO);
+    if (pacote) {
+      const debito = await run(
+        `UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1
+         WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0`,
+        [pacote.id, tenant],
+      );
+      if (debito.changes === 1) {
+        creditoOrigem = "pacote";
+        total = 0;
+        pacoteClienteId = pacote.id;
+      }
+    }
   }
 
   const sinalValor = total > 0 ? calcularSinal(settings.sinal_tipo, settings.sinal_valor, total) : 0;
@@ -198,22 +228,18 @@ export async function createBooking(
     `INSERT INTO agendamentos (
        tenant_id, identifier, cliente_id, procedimento_id, profissional_id,
        scheduled_date, start_time, end_time, status, origem, observacoes,
-       termo_aceito, total, credito_origem, sinal_valor, sinal_status, sinal_pix
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, 1, ?, ?, ?, ?, ?)`,
+       termo_aceito, termo_aceito_em, termo_versao, total, credito_origem, pacote_cliente_id,
+       sinal_valor, sinal_status, sinal_pix
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, ?, ${termoAceito ? "datetime('now')" : "''"}, ?, ?, ?, ?, ?, ?, ?)`,
     [
       tenant, identifier, cliente.id, procedimento.id, profissional.id,
       input.data, input.hora, fimHora,
       input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(),
-      total, creditoOrigem, sinalValor, sinalStatus, sinalPix,
+      termoAceito ? 1 : 0, termoAceito ? TERMO_VERSAO : "",
+      total, creditoOrigem, pacoteClienteId, sinalValor, sinalStatus, sinalPix,
     ],
   );
   const bookingId = Number(res.lastInsertRowid);
-  if (pacoteUsado) {
-    await run(
-      "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ?",
-      [pacoteUsado.id, tenant],
-    );
-  }
   return {
     ok: true,
     bookingId,
@@ -227,25 +253,34 @@ export async function createBooking(
   };
 }
 
-/** Cancela um agendamento e devolve o crédito do pacote. */
+/** Cancela um agendamento e devolve o crédito no pacote de onde ele saiu. */
 export async function cancelBooking(tenant: string, bookingId: number): Promise<boolean> {
   const booking = await get<{
-    id: number; status: string; credito_origem: string; cliente_id: number;
+    id: number; status: string; credito_origem: string; cliente_id: number; pacote_cliente_id: number;
   }>(
-    "SELECT id, status, credito_origem, cliente_id FROM agendamentos WHERE id = ? AND tenant_id = ?",
+    "SELECT id, status, credito_origem, cliente_id, pacote_cliente_id FROM agendamentos WHERE id = ? AND tenant_id = ?",
     [bookingId, tenant],
   );
   if (!booking || booking.status === "concluido" || booking.status === "cancelado") return false;
-  await run(
-    "UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+  // Só um cancelamento muda o status: dois ao mesmo tempo não devolvem dois créditos.
+  const mudou = await run(
+    `UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND status NOT IN ('concluido', 'cancelado')`,
     [bookingId, tenant],
   );
+  if (!mudou.changes) return false;
   if (booking.credito_origem === "pacote") {
-    const pacote = await get<{ id: number }>(
-      `SELECT id FROM pacotes_clientes WHERE tenant_id = ? AND cliente_id = ?
-       ORDER BY comprado_em DESC, id DESC LIMIT 1`,
-      [tenant, booking.cliente_id],
-    );
+    // Agendamento antigo (sem pacote_cliente_id): o pacote mais recente, como antes.
+    const pacote = booking.pacote_cliente_id
+      ? await get<{ id: number }>(
+          "SELECT id FROM pacotes_clientes WHERE id = ? AND tenant_id = ? AND cliente_id = ?",
+          [booking.pacote_cliente_id, tenant, booking.cliente_id],
+        )
+      : await get<{ id: number }>(
+          `SELECT id FROM pacotes_clientes WHERE tenant_id = ? AND cliente_id = ?
+           ORDER BY comprado_em DESC, id DESC LIMIT 1`,
+          [tenant, booking.cliente_id],
+        );
     if (pacote) {
       await run(
         "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes + 1 WHERE id = ? AND tenant_id = ?",

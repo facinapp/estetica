@@ -239,12 +239,17 @@ test("público: anamnese, observações e nome da cliente nunca saem pelas rotas
     for (const p of proibidos) assert.ok(!texto.includes(p), `${onde} vazou ${p}`);
   };
 
-  // Quem só sabe o telefone: consulta, agenda de novo, remarca.
+  // O telefone sozinho não lista nada (A2): a lista por telefone não existe mais.
   const meus = await req("GET", `/api/public/meus-agendamentos?telefone=81988887777&tenant=${loja.tenant}`);
-  assert.equal(meus.status, 200);
-  assert.equal(meus.body.agendamentos.length, 1);
-  assert.equal(meus.body.agendamentos[0].identifier, primeira.body.identifier);
+  assert.equal(meus.status, 404);
   semVazamento("meus-agendamentos", meus.body);
+  // Com o código E o telefone, só data, hora, procedimento, profissional e status.
+  const meu = await req("GET", `/api/public/agendamentos/${primeira.body.identifier}?telefone=81988887777&tenant=${loja.tenant}`);
+  assert.equal(meu.status, 200);
+  semVazamento("consulta por código", meu.body);
+  assert.deepEqual(Object.keys(meu.body.booking).sort(), ["end_time", "identifier", "procedimento_name", "profissional_name", "scheduled_date", "start_time", "status"]);
+  const outroTel = await req("GET", `/api/public/agendamentos/${primeira.body.identifier}?telefone=81911112222&tenant=${loja.tenant}`);
+  assert.equal(outroTel.status, 404);
 
   const intrusa = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
     nome: "Intrusa", telefone, procedimento_id: procedimento, profissional_id: profissional,
@@ -480,4 +485,198 @@ test("google: e-mail cadastrado com senha por outra pessoa não entra nem é lig
   const denovo = await req("POST", "/api/auth/google", { id_token: "token-valido" });
   assert.equal(denovo.status, 200);
   assert.equal(denovo.body.tenant, nova.body.tenant);
+});
+
+test("pacote (A3/A4): a agenda pública não gasta o pacote; no painel, 1 crédito paga 1 agendamento mesmo em paralelo e volta ao pacote certo", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarClinica(req, "Clínica Pacote");
+  const { procedimento, profissional } = await primeiros(req, loja.tenant);
+  const telefone = "(81) 97777-1234";
+  const dia = proximoDiaUtil(2);
+  const r = await req("POST", "/api/owner/agendamentos", {
+    nome: "Dona do Pacote", telefone, procedimento_id: procedimento, profissional_id: profissional, data: dia, hora: "08:00",
+  }, loja.auth);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const cliente = sqlite.prepare("SELECT id FROM clientes WHERE tenant_id = ? AND phone = '81977771234'").get(loja.tenant) as { id: number };
+  const pacote = sqlite.prepare("SELECT id FROM pacotes WHERE tenant_id = ? LIMIT 1").get(loja.tenant) as { id: number };
+  assert.equal((await req("POST", `/api/owner/clientes/${cliente.id}/pacote`, { pacote_id: pacote.id, forma_pagamento: "pix" }, loja.auth)).status, 201);
+  sqlite.prepare("UPDATE pacotes_clientes SET creditos_restantes = 1 WHERE cliente_id = ?").run(cliente.id);
+
+  // Estranha com o telefone da cliente: paga avulso, não usa nem revela o pacote.
+  const estranha = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Estranha", telefone, procedimento_id: procedimento, profissional_id: profissional, data: dia, hora: "13:00", termo_aceito: true,
+  });
+  assert.equal(estranha.status, 201, JSON.stringify(estranha.body));
+  assert.equal(estranha.body.credito_origem, undefined);
+  assert.ok(estranha.body.total > 0);
+  const saldo = () => (sqlite.prepare("SELECT creditos_restantes AS n FROM pacotes_clientes WHERE cliente_id = ?").get(cliente.id) as { n: number }).n;
+  assert.equal(saldo(), 1);
+
+  // No painel, 6 agendamentos ao mesmo tempo com 1 crédito: só 1 sai como pacote.
+  const horas = ["09:00", "10:00", "11:00", "14:00", "15:00", "16:00"];
+  const todos = await Promise.all(horas.map((hora) => req("POST", "/api/owner/agendamentos", {
+    nome: "Dona do Pacote", telefone, procedimento_id: procedimento, profissional_id: profissional, data: dia, hora,
+  }, loja.auth)));
+  for (const t of todos) assert.equal(t.status, 201, JSON.stringify(t.body));
+  const comPacote = sqlite.prepare("SELECT id FROM agendamentos WHERE tenant_id = ? AND credito_origem = 'pacote'").all(loja.tenant) as Array<{ id: number }>;
+  assert.equal(comPacote.length, 1);
+  assert.equal(saldo(), 0);
+
+  // Cancelar devolve no pacote de onde saiu, não no mais recente.
+  const outro = sqlite.prepare("INSERT INTO pacotes_clientes (tenant_id, cliente_id, pacote_id, creditos_restantes, comprado_em, valido_ate) VALUES (?, ?, ?, 0, '2099-01-01', '2099-12-31')").run(loja.tenant, cliente.id, pacote.id);
+  assert.equal((await req("PATCH", `/api/owner/agendamentos/${comPacote[0].id}/status`, { status: "cancelado" }, loja.auth)).status, 200);
+  assert.equal(saldo(), 1);
+  const novo = sqlite.prepare("SELECT creditos_restantes AS n FROM pacotes_clientes WHERE id = ?").get(Number(outro.lastInsertRowid)) as { n: number };
+  assert.equal(novo.n, 0);
+});
+
+test("limite público (M1/B3): 10 agendamentos por hora por IP e clínica; consulta 10 em 15 min; clínica inventada 404 sem criar linhas", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarClinica(req, "Clínica Lotada");
+  const { procedimento, profissional } = await primeiros(req, loja.tenant);
+  const dia = proximoDiaUtil(3);
+  const status: number[] = [];
+  for (let i = 0; i < 11; i++) {
+    const r = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+      nome: `Cliente ${i}`, telefone: `(81) 9${String(70000000 + i)}`, procedimento_id: procedimento, profissional_id: profissional,
+      data: dia, hora: `${String(8 + i).padStart(2, "0")}:00`, termo_aceito: true,
+    }, { "cf-connecting-ip": "203.0.113.200" });
+    status.push(r.status);
+  }
+  assert.equal(status.filter((s) => s === 429).length, 1, JSON.stringify(status));
+  assert.equal(status[10], 429);
+  // Outro IP segue agendando: de fora, ninguém trava a agenda da clínica.
+  const outroIp = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Outra", telefone: "(81) 96666-0000", procedimento_id: procedimento, profissional_id: profissional,
+    data: proximoDiaUtil(4), hora: "08:00", termo_aceito: true,
+  }, { "cf-connecting-ip": "203.0.113.201" });
+  assert.equal(outroIp.status, 201, JSON.stringify(outroIp.body));
+
+  const consultas: number[] = [];
+  for (let i = 0; i < 11; i++) {
+    consultas.push((await req("GET", `/api/public/agendamentos/AGD-${900 + i}?telefone=81911112222&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.202" })).status);
+  }
+  assert.deepEqual(consultas.slice(0, 10), Array(10).fill(404));
+  assert.equal(consultas[10], 429);
+  const cancelar = await req("POST", `/api/public/agendamentos/AGD-1/cancelar?tenant=${loja.tenant}`, { telefone: "81911112222" }, { "cf-connecting-ip": "203.0.113.202" });
+  assert.equal(cancelar.status, 429);
+
+  const linhas = () => ["tenant_plano", "uso_mensal", "clientes", "agendamentos", "configuracoes"].map((t) =>
+    (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE tenant_id = 'nao-existe'`).get() as { n: number }).n);
+  for (const path of ["/api/public/loja", "/api/public/procedimentos", "/api/public/disponibilidade?procedimento_id=1&data=2099-01-05&"]) {
+    const r = await req("GET", `${path}${path.includes("?") ? "" : "?"}tenant=nao-existe`);
+    assert.equal(r.status, 404, path);
+  }
+  const fantasma = await req("POST", "/api/public/agendamentos?tenant=nao-existe", {
+    nome: "Fantasma", telefone: "(81) 95555-1111", procedimento_id: 1, profissional_id: 1, data: dia, hora: "08:00", termo_aceito: true,
+  });
+  assert.equal(fantasma.status, 404);
+  assert.deepEqual(linhas(), [0, 0, 0, 0, 0]);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM tentativas_login WHERE chave LIKE '%nao-existe%'").get() as { n: number }).n, 0);
+});
+
+test("LGPD (A5): consentimento com data/hora só da própria cliente; o painel e a agenda com telefone alheio não consentem por ela", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarClinica(req, "Clínica Termo");
+  const { procedimento, profissional } = await primeiros(req, loja.tenant);
+  const dia = proximoDiaUtil(2);
+  // Termo desmarcado na agenda: recusado.
+  const sem = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Sem Termo", telefone: "(81) 94444-0000", procedimento_id: procedimento, profissional_id: profissional, data: dia, hora: "08:00",
+  });
+  assert.equal(sem.status, 400);
+  const pub = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Cliente Nova", telefone: "(81) 94444-0001", procedimento_id: procedimento, profissional_id: profissional, data: dia, hora: "08:00", termo_aceito: true,
+  });
+  assert.equal(pub.status, 201, JSON.stringify(pub.body));
+  const ag = sqlite.prepare("SELECT termo_aceito, termo_aceito_em, termo_versao FROM agendamentos WHERE identifier = ?").get(pub.body.identifier) as Record<string, unknown>;
+  assert.equal(ag.termo_aceito, 1);
+  assert.match(String(ag.termo_aceito_em), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  assert.ok(ag.termo_versao);
+  const nova = sqlite.prepare("SELECT consentimento_em, consentimento_origem FROM clientes WHERE phone = '81944440001'").get() as Record<string, string>;
+  assert.ok(nova.consentimento_em);
+  assert.equal(nova.consentimento_origem, "agenda");
+
+  // Cliente cadastrada pela dona: nem o painel nem uma estranha na agenda pública consentem por ela.
+  const painel = await req("POST", "/api/owner/agendamentos", {
+    nome: "Cliente Balcão", telefone: "(81) 94444-0002", procedimento_id: procedimento, profissional_id: profissional, data: dia, hora: "10:00",
+  }, loja.auth);
+  assert.equal(painel.status, 201);
+  const agPainel = sqlite.prepare("SELECT termo_aceito, termo_aceito_em FROM agendamentos WHERE identifier = ?").get(painel.body.identifier) as Record<string, unknown>;
+  assert.equal(agPainel.termo_aceito, 0);
+  assert.equal(agPainel.termo_aceito_em, "");
+  const estranha = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Estranha", telefone: "(81) 94444-0002", procedimento_id: procedimento, profissional_id: profissional, data: dia, hora: "13:00", termo_aceito: true,
+  });
+  assert.equal(estranha.status, 201);
+  const balcao = sqlite.prepare("SELECT id, name, consentimento_em FROM clientes WHERE phone = '81944440002'").get() as { id: number; name: string; consentimento_em: string };
+  assert.equal(balcao.name, "Cliente Balcão");
+  assert.equal(balcao.consentimento_em, "");
+
+  // Anamnese (dado de saúde) só com o consentimento registrado.
+  const semConsent = await req("PUT", `/api/owner/clientes/${balcao.id}/anamnese`, { anamnese_alergias: "látex" }, loja.auth);
+  assert.equal(semConsent.status, 409, JSON.stringify(semConsent.body));
+  const viaCrud = await req("PUT", `/api/owner/clientes/${balcao.id}`, { anamnese_gestacao: "gestante" }, loja.auth);
+  const gest = sqlite.prepare("SELECT anamnese_gestacao FROM clientes WHERE id = ?").get(balcao.id) as { anamnese_gestacao: string };
+  assert.equal(gest.anamnese_gestacao, "", `o cadastro gravou anamnese sem consentimento (${viaCrud.status})`);
+  const comConsent = await req("PUT", `/api/owner/clientes/${balcao.id}/anamnese`, { anamnese_alergias: "látex", consentimento_cliente: true }, loja.auth);
+  assert.equal(comConsent.status, 200, JSON.stringify(comConsent.body));
+  const depois = sqlite.prepare("SELECT anamnese_alergias, consentimento_em, consentimento_origem FROM clientes WHERE id = ?").get(balcao.id) as Record<string, string>;
+  assert.equal(depois.anamnese_alergias, "látex");
+  assert.ok(depois.consentimento_em);
+  assert.equal(depois.consentimento_origem, "painel");
+});
+
+test("LGPD (A5): a dona exporta todos os dados da cliente em JSON e exclui tudo, inclusive observações e fila; outra clínica não", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarClinica(req, "Clínica Exclui");
+  const outra = await criarClinica(req, "Clínica Vizinha");
+  const { procedimento, profissional } = await primeiros(req, loja.tenant);
+  const pub = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Titular", telefone: "(81) 93333-0001", procedimento_id: procedimento, profissional_id: profissional,
+    data: proximoDiaUtil(2), hora: "08:00", termo_aceito: true,
+  });
+  assert.equal(pub.status, 201);
+  const cliente = sqlite.prepare("SELECT id FROM clientes WHERE phone = '81933330001'").get() as { id: number };
+  const ag = sqlite.prepare("SELECT id FROM agendamentos WHERE identifier = ?").get(pub.body.identifier) as { id: number };
+  await req("PATCH", `/api/owner/agendamentos/${ag.id}/atendimento`, { observacoes: "gestante, usa roacutan", produtos_usados: "ácido" }, loja.auth);
+  await req("PUT", `/api/owner/clientes/${cliente.id}/anamnese`, { anamnese_alergias: "dipirona" }, loja.auth);
+  const pacote = sqlite.prepare("SELECT id FROM pacotes WHERE tenant_id = ? LIMIT 1").get(loja.tenant) as { id: number };
+  await req("POST", `/api/owner/clientes/${cliente.id}/pacote`, { pacote_id: pacote.id, forma_pagamento: "pix" }, loja.auth);
+  const msg = sqlite.prepare("INSERT INTO mensagens_agendadas (tenant_id, titulo, mensagem) VALUES (?, 'Promo', 'Oi')").run(loja.tenant);
+  sqlite.prepare("INSERT INTO mensagem_envios (tenant_id, mensagem_id, cliente_id) VALUES (?, ?, ?)").run(loja.tenant, Number(msg.lastInsertRowid), cliente.id);
+  const fila = (sqlite.prepare("SELECT COUNT(*) AS n FROM lembretes_fila WHERE agendamento_id = ?").get(ag.id) as { n: number }).n;
+  assert.ok(fila > 0, "o agendamento devia ter lembretes na fila");
+
+  const exp = await req("GET", `/api/owner/clientes/${cliente.id}/exportar`, undefined, loja.auth);
+  assert.equal(exp.status, 200);
+  const texto = JSON.stringify(exp.body);
+  for (const p of ["Titular", "81933330001", "gestante, usa roacutan", "dipirona", "consentimento_em", "termo_aceito_em"]) assert.ok(texto.includes(p), `exportação sem ${p}`);
+  assert.equal(exp.body.agendamentos.length, 1);
+  assert.equal(exp.body.pacotes.length, 1);
+  assert.equal(exp.body.mensagens.length, 1);
+  assert.equal((await req("GET", `/api/owner/clientes/${cliente.id}/exportar`, undefined, outra.auth)).status, 404);
+  assert.equal((await req("DELETE", `/api/owner/clientes/${cliente.id}`, undefined, outra.auth)).status, 404);
+
+  assert.equal((await req("DELETE", `/api/owner/clientes/${cliente.id}`, undefined, loja.auth)).status, 200);
+  const sobrou = (sql: string, ...p: unknown[]) => (sqlite.prepare(sql).get(...p) as { n: number }).n;
+  assert.equal(sobrou("SELECT COUNT(*) AS n FROM clientes WHERE id = ?", cliente.id), 0);
+  assert.equal(sobrou("SELECT COUNT(*) AS n FROM agendamentos WHERE cliente_id = ? AND tenant_id = ?", cliente.id, loja.tenant), 0);
+  assert.equal(sobrou("SELECT COUNT(*) AS n FROM agendamentos WHERE observacoes LIKE '%roacutan%'"), 0);
+  assert.equal(sobrou("SELECT COUNT(*) AS n FROM lembretes_fila WHERE agendamento_id = ?", ag.id), 0);
+  assert.equal(sobrou("SELECT COUNT(*) AS n FROM mensagem_envios WHERE cliente_id = ?", cliente.id), 0);
+  assert.equal(sobrou("SELECT COUNT(*) AS n FROM pacotes_clientes WHERE cliente_id = ?", cliente.id), 0);
+});
+
+test("privacidade: diz quem é controladora e operadora, a base legal e o contato do titular, sem prometer o que não existe", async () => {
+  const { createApp: mk } = await import("./index.ts");
+  const { db } = makeTestDb();
+  const res = await mk().request("/privacidade", {}, { DB: db as never });
+  const html = await res.text();
+  assert.match(html, /controladora/i);
+  assert.match(html, /operadora/i);
+  assert.match(html, /art\. 11/);
+  assert.match(html, /usefacin@gmail\.com/);
+  assert.match(html, /thelinkpays/i);
+  assert.ok(!/em até 30 dias/.test(html), "promete prazo de exclusão que o sistema não controla");
 });

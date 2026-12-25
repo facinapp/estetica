@@ -84,9 +84,9 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   }, { ...auth(token), "x-facin-tenant": tenant });
   assert.equal(slug.res.status, 200);
   assert.equal(slug.body.tenant, "bella-pele");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-1111&tenant=bella-pele");
-  assert.equal(meus.body.agendamentos.length, 1);
-  assert.equal(meus.body.agendamentos[0].identifier, "AGD-1");
+  const meu = await req("/api/public/agendamentos/AGD-1?telefone=(81) 99999-1111&tenant=bella-pele");
+  assert.equal(meu.res.status, 200);
+  assert.equal(meu.body.booking.identifier, "AGD-1");
   const stale = await req("/api/auth/slug", {
     method: "POST",
     body: JSON.stringify({ slug: "default" }),
@@ -105,7 +105,7 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   assert.equal(bad.res.status, 400);
 });
 
-test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1 sessão", async () => {
+test("fase3: pacote dá crédito — agendamento do painel com pacote custa R$ 0 e gasta 1 sessão", async () => {
   const { req, db } = setup();
   const date = nextWorkday();
   const booked = await req("/api/public/agendamentos", {
@@ -122,16 +122,25 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
     body: JSON.stringify({ pacote_id: 2, forma_pagamento: "pix" }),
   });
   assert.equal(compra.res.status, 201);
-  const comPacote = await req("/api/public/agendamentos", {
+  // A agenda pública não usa o pacote (A3): só a dona, no painel.
+  const publico = await req("/api/public/agendamentos", {
     method: "POST",
     body: JSON.stringify({
       nome: "Cliente Pacote", telefone: "(81) 99999-2222", procedimento_id: 1, profissional_id: 1,
-      data: date, hora: "09:30", termo_aceito: true,
+      data: date, hora: "11:00", termo_aceito: true,
+    }),
+  });
+  assert.equal(publico.res.status, 201);
+  assert.equal(publico.body.total, 120);
+  const comPacote = await req("/api/owner/agendamentos", {
+    method: "POST",
+    body: JSON.stringify({
+      nome: "Cliente Pacote", telefone: "(81) 99999-2222", procedimento_id: 1, profissional_id: 1,
+      data: date, hora: "09:30",
     }),
   });
   assert.equal(comPacote.res.status, 201);
-  assert.equal(comPacote.body.credito_origem, "pacote");
-  assert.equal(comPacote.body.total, 0);
+  assert.equal((await agendamentoNoBanco(db, comPacote.body.identifier)).total, 0);
   const pacotes = await req(`/api/owner/clientes/${clienteId}/pacotes`);
   assert.equal(pacotes.body.pacotes[0].creditos_restantes, 3);
   const cancel = await req(`/api/owner/agendamentos/${(await agendamentoNoBanco(db, comPacote.body.identifier)).id}/status`, {
@@ -217,6 +226,6 @@ test("fase3: vitrine /p/<slug> é pública e isolada por tenant", async () => {
   const procs = await req(`/api/public/procedimentos?tenant=${tenant}`);
   assert.equal(procs.body.procedimentos.length, 9);
   const authCfg = await req("/api/public/auth-config");
-  assert.equal(authCfg.body.google, true);
+  assert.equal(authCfg.body.google, false, "sem GOOGLE_CLIENT_ID o botão do Google não aparece");
   assert.equal(authCfg.body.pin, true);
 });

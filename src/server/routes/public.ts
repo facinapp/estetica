@@ -6,8 +6,17 @@
  * do host. Nada aqui toca dado da dona.
  *
  * Dado de saúde (anamnese), observações, telefone e valores da cliente
- * NUNCA saem por aqui: quem sabe só o telefone e o código vê data, hora,
- * procedimento, profissional e status (`agendamentoPublico`).
+ * NUNCA saem por aqui: quem sabe o código E o telefone vê data, hora,
+ * procedimento, profissional e status (`agendamentoPublico`). Não existe
+ * mais lista de agendamentos só pelo telefone (dava o histórico de
+ * procedimentos e os códigos para cancelar/remarcar).
+ *
+ * Limites (core/limite.ts): agendar, 10 por hora por IP e clínica
+ * (LIMITE_PUBLICO); consultar, cancelar e remarcar, 10 em 15 min por IP
+ * (LIMITE_CONSULTA). Clínica que não existe: 404 antes de qualquer coisa.
+ *
+ * A agenda pública nunca gasta crédito de pacote: quem sabe o telefone da
+ * cliente não usa o pacote dela. A dona aplica o crédito no painel.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
@@ -15,15 +24,38 @@ import { tenantId } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import {
-  getBookingByIdentifier, listBookingsForCliente,
+  getBookingByIdentifier,
   profissionalOcupada, endTimeFromDuration, type BookingRow,
 } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 import { temRecurso } from "../lib/plano.ts";
+import { DEFAULT_TENANT } from "../lib/tenancy.ts";
+import {
+  LIMITE_PUBLICO, LIMITE_CONSULTA, ipDoPedido, tentar, mensagemBloqueio,
+} from "../core/limite.ts";
 
 export const publicRoutes = new Hono();
+
+/** A clínica existe? O piloto `default` sempre; as outras, com linha em `tenants`. */
+export async function clinicaExiste(tenant: string): Promise<boolean> {
+  if (tenant === DEFAULT_TENANT) return true;
+  const row = await get("SELECT 1 AS n FROM tenants WHERE tenant_id = ?", [tenant]).catch(() => null);
+  return !!row;
+}
+
+// Clínica inventada (?tenant=qualquer): 404 antes de ler plano, uso,
+// thelinkpays ou criar qualquer linha.
+publicRoutes.use("/api/public/*", async (c, next) => {
+  if (!(await clinicaExiste(tenantId(c)))) return c.json({ error: "Clínica não encontrada." }, 404);
+  await next();
+});
+
+/** Consultar/cancelar/remarcar por código: 10 em 15 min por IP. 0 = pode seguir. */
+async function limiteConsulta(c: Parameters<typeof ipDoPedido>[0]): Promise<number> {
+  return tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+}
 
 /** O que uma rota aberta pode mostrar de um agendamento: data, hora,
  * procedimento, profissional, status e o código. Nada de anamnese,
@@ -204,6 +236,9 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
 publicRoutes.post("/api/public/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
+  // Por IP e clínica, sem teto global da clínica (de fora, ninguém trava a agenda dela).
+  const espera = await tentar([[`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     nome?: string; telefone?: string; email?: string; procedimento_id?: number;
     profissional_id?: number; data?: string; hora?: string; observacoes?: string;
@@ -266,7 +301,6 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
   return c.json({
     ok: true,
     identifier: result.identifier,
-    credito_origem: result.creditoOrigem,
     total: result.total,
     sinal_valor: result.sinalValor,
     sinal_pix: result.sinalPix ?? "",
@@ -275,20 +309,26 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
   }, 201);
 });
 
-publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
-  await ensureSeeded();
+/**
+ * Um agendamento pelo código E pelo telefone de quem agendou. Sem lista por
+ * telefone: o telefone sozinho não mostra nada.
+ */
+publicRoutes.get("/api/public/agendamentos/:id", async (c) => {
+  const espera = await limiteConsulta(c);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const tenant = tenantId(c);
   const telefone = digitsOnly(c.req.query("telefone") ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const cliente = await get<{ id: number }>(
-    "SELECT id FROM clientes WHERE tenant_id = ? AND phone = ?", [tenant, telefone],
-  );
-  if (!cliente) return c.json({ agendamentos: [] });
-  const rows = await listBookingsForCliente(tenant, cliente.id);
-  return c.json({ agendamentos: rows.map(agendamentoPublico) });
+  const booking = await getBookingByIdentifier(tenant, c.req.param("id"));
+  if (!booking || digitsOnly(booking.cliente_phone) !== telefone) {
+    return c.json({ error: "Agendamento não encontrado." }, 404);
+  }
+  return c.json({ booking: agendamentoPublico(booking) });
 });
 
 publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
+  const espera = await limiteConsulta(c);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   await ensureSeeded();
   const tenant = tenantId(c);
   const identifier = c.req.param("id");
@@ -307,6 +347,8 @@ publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
 });
 
 publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
+  const espera = await limiteConsulta(c);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   await ensureSeeded();
   const tenant = tenantId(c);
   const identifier = c.req.param("id");
@@ -345,6 +387,13 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   if (hora < dia.inicio || hora >= dia.fim) return c.json({ error: "Horário fora do funcionamento." }, 400);
   const fimHora = endTimeFromDuration(hora, procedimento.duration);
   if (fimHora > dia.fim) return c.json({ error: "O atendimento termina depois do fechamento." }, 400);
+  // Mesma regra do agendamento: nada no passado nem sem a antecedência mínima.
+  const [ay, am, ad] = String(body!.data).split("-").map(Number);
+  const [hh, mm] = hora.split(":").map(Number);
+  const slot = new Date(ay, am - 1, ad, hh, mm, 0, 0).getTime();
+  if (slot - Date.now() < settings.antecedencia_minima_min * 60 * 1000) {
+    return c.json({ error: `Remarque com pelo menos ${settings.antecedencia_minima_min} min de antecedência.` }, 400);
+  }
   if (await isFolga(tenant, profissionalId, String(body!.data))) {
     return c.json({ error: "A profissional não atende neste dia." }, 400);
   }
@@ -374,7 +423,8 @@ publicRoutes.get("/api/public/auth-config", async (c) => {
   const settings = await getSettings(tenant);
   return c.json({
     tenant,
-    google: true,
+    google: typeof (c.env as Record<string, unknown> | undefined)?.GOOGLE_CLIENT_ID === "string"
+      && !!(c.env as Record<string, unknown>).GOOGLE_CLIENT_ID,
     emailSenha: true,
     pin: true,
     shopName: await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined),

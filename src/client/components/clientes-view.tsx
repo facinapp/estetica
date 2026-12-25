@@ -21,6 +21,7 @@ export function ClientesView() {
     historico: Agendamento[];
     pacotes: Array<{ pacote_nome: string; creditos_restantes: number; valido_ate: string }>;
   }>(null);
+  const [consentiu, setConsentiu] = useState(false);
   const [anamnese, setAnamnese] = useState({
     anamnese_alergias: "",
     anamnese_acido_remedio: "",
@@ -62,6 +63,7 @@ export function ClientesView() {
   }
 
   async function abrirCliente(a: Cliente) {
+    setConsentiu(false);
     setSelecionado(a);
     setOk("");
     setErro("");
@@ -86,7 +88,9 @@ export function ClientesView() {
     setOk("");
     setSalvando(true);
     try {
-      const r = await api<{ cliente: Cliente }>("PUT", `/api/owner/clientes/${selecionado.id}/anamnese`, anamnese);
+      const r = await api<{ cliente: Cliente }>("PUT", `/api/owner/clientes/${selecionado.id}/anamnese`, {
+        ...anamnese, consentimento_cliente: consentiu,
+      });
       setOk("Anamnese salva.");
       setSelecionado(r.cliente);
       if (ficha) setFicha({ ...ficha, cliente: r.cliente });
@@ -94,6 +98,39 @@ export function ClientesView() {
       setErro((e as Error).message);
     } finally {
       setSalvando(false);
+    }
+  }
+
+  // Direitos da titular (LGPD art. 18): cópia de tudo e exclusão de tudo.
+  async function exportar() {
+    if (!selecionado) return;
+    setErro("");
+    try {
+      const dados = await api<unknown>("GET", `/api/owner/clientes/${selecionado.id}/exportar`);
+      const blob = new Blob([JSON.stringify(dados, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `cliente-${selecionado.id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function excluir() {
+    if (!selecionado) return;
+    if (!confirm(`Excluir ${selecionado.name} e TODOS os dados dela (anamnese, agendamentos, observações, pacotes e mensagens)? Não dá para desfazer.`)) return;
+    setErro("");
+    try {
+      await api("DELETE", `/api/owner/clientes/${selecionado.id}`);
+      setSelecionado(null);
+      setFicha(null);
+      setOk("Cliente e todos os dados dela foram excluídos.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
     }
   }
 
@@ -146,6 +183,24 @@ export function ClientesView() {
             <label class="label">Observações</label>
             <input class="field" value={anamnese.anamnese_observacoes} onInput={(e) => setAnamnese({ ...anamnese, anamnese_observacoes: (e.target as HTMLInputElement).value })} />
           </div>
+          {selecionado.consentimento_em ? (
+            <p class="item-meta" style={{ marginTop: 12 }}>
+              Consentimento registrado em {selecionado.consentimento_em} ({selecionado.consentimento_origem === "agenda" ? "pela cliente, na agenda online" : "na clínica"}).
+            </p>
+          ) : (
+            <label style={{ display: "flex", gap: 10, marginTop: 12, alignItems: "flex-start", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={consentiu}
+                onChange={(e) => setConsentiu((e.target as HTMLInputElement).checked)}
+                style={{ width: 20, height: 20, marginTop: 2 }}
+              />
+              <span class="item-meta">
+                A cliente autorizou a clínica a guardar os dados de saúde dela para o atendimento (LGPD).
+                A data e a hora ficam registradas.
+              </span>
+            </label>
+          )}
           <TouchButton variant="primary" style={{ marginTop: 16 }} disabled={salvando} onClick={salvarAnamnese}>
             {salvando ? "Salvando..." : "Salvar anamnese"}
           </TouchButton>
@@ -171,6 +226,12 @@ export function ClientesView() {
             </p>
           </Card>
         ))}
+
+        <h2 class="section-title">Dados da cliente (LGPD)</h2>
+        <RowActions>
+          <TouchButton style={{ flex: 1 }} onClick={exportar}>Baixar todos os dados</TouchButton>
+          <TouchButton style={{ flex: 1 }} onClick={excluir}>Excluir cliente e dados</TouchButton>
+        </RowActions>
       </div>
     );
   }

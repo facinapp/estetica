@@ -5,6 +5,11 @@
  * O PIN (setup/login/status) é público por necessidade; o resto passa
  * pela guarda do index.ts e exige o token da dona da própria clínica.
  * O login por PIN tem limite de tentativas por tenant e por IP.
+ *
+ * LGPD (anamnese é dado de saúde, art. 11): a anamnese só é gravada com o
+ * consentimento da cliente registrado (data/hora, versão e origem), e a
+ * dona atende os direitos do titular (art. 18): exporta todos os dados de
+ * uma cliente em JSON e exclui a cliente com tudo o que é dela.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
@@ -12,7 +17,7 @@ import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
 import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
-import { createBooking, cancelBooking } from "../lib/create-booking.ts";
+import { createBooking, cancelBooking, TERMO_VERSAO } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, resumoDoDia,
   canTransition, calcularComissao,
@@ -182,7 +187,8 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
       data: String(body.data ?? ""),
       hora: String(body.hora ?? ""),
       observacoes: body.observacoes ?? "",
-      termoAceito: true,
+      // O termo é da cliente: o painel nunca marca como aceito por ela.
+      termoAceito: false,
       origem: "painel",
     },
     (c.env ?? {}) as Record<string, unknown>,
@@ -352,21 +358,27 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   return r;
 }
 
+// A anamnese não passa pelo cadastro genérico: só por PUT .../anamnese,
+// que exige o consentimento. A exclusão também não: DELETE abaixo apaga
+// a cliente com tudo o que é dela.
+ownerRoutes.delete("/api/owner/clientes/:id", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const clienteId = Number(c.req.param("id"));
+  const cliente = await get<{ id: number }>(
+    "SELECT id FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant],
+  );
+  if (!cliente) return c.json({ error: "Cliente não encontrada." }, 404);
+  await excluirCliente(tenant, clienteId);
+  return c.json({ ok: true });
+});
 ownerRoutes.route(
   "/api/owner/clientes",
   crud(
     "clientes",
-    [
-      "name", "email", "phone", "nao_receber_whatsapp",
-      "anamnese_alergias", "anamnese_acido_remedio", "anamnese_gestacao",
-      "anamnese_procedimento_anterior", "anamnese_observacoes",
-    ],
+    ["name", "email", "phone", "nao_receber_whatsapp"],
     ["name", "phone"],
-    {
-      email: "", nao_receber_whatsapp: 0,
-      anamnese_alergias: "", anamnese_acido_remedio: "", anamnese_gestacao: "",
-      anamnese_procedimento_anterior: "", anamnese_observacoes: "",
-    },
+    { email: "", nao_receber_whatsapp: 0 },
   ),
 );
 ownerRoutes.route(
@@ -445,12 +457,31 @@ ownerRoutes.put("/api/owner/clientes/:id/anamnese", async (c) => {
     anamnese_gestacao?: string;
     anamnese_procedimento_anterior?: string;
     anamnese_observacoes?: string;
+    /** A dona confirma que a cliente consentiu, na clínica, com o uso dos dados de saúde. */
+    consentimento_cliente?: boolean;
   } | null;
   if (!body) return c.json({ error: "Dados inválidos." }, 400);
-  const cliente = await get<{ id: number }>(
-    "SELECT id FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant],
+  const cliente = await get<{ id: number; consentimento_em: string }>(
+    "SELECT id, consentimento_em FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant],
   );
   if (!cliente) return c.json({ error: "Cliente não encontrada." }, 404);
+  const temDado = [
+    body.anamnese_alergias, body.anamnese_acido_remedio, body.anamnese_gestacao,
+    body.anamnese_procedimento_anterior, body.anamnese_observacoes,
+  ].some((v) => String(v ?? "").trim() !== "");
+  if (!cliente.consentimento_em && temDado) {
+    if (body.consentimento_cliente !== true) {
+      return c.json({
+        error: "Registre antes o consentimento da cliente para guardar dados de saúde (LGPD art. 11).",
+        codigo: "sem_consentimento",
+      }, 409);
+    }
+    await run(
+      `UPDATE clientes SET consentimento_em = datetime('now'), consentimento_versao = ?, consentimento_origem = 'painel'
+       WHERE id = ? AND tenant_id = ? AND consentimento_em = ''`,
+      [TERMO_VERSAO, clienteId, tenant],
+    );
+  }
   await run(
     `UPDATE clientes SET
        anamnese_alergias = ?, anamnese_acido_remedio = ?, anamnese_gestacao = ?,
@@ -561,4 +592,91 @@ ownerRoutes.put("/api/owner/profissionais/:id/procedimentos", async (c) => {
     );
   }
   return c.json({ ok: true });
+});
+
+/* ---------- Direitos do titular (LGPD): exportar e excluir ---------- */
+
+/**
+ * Apaga a cliente e TUDO o que é dela nesta clínica: agendamentos (com
+ * observações e produtos usados), produtos vendidos nesses agendamentos,
+ * lembretes e mensagens na fila, envios de mensagem e pacotes. O uso do
+ * mês (uso_mensal) fica: é só um contador, sem dado pessoal, e não pode
+ * zerar o limite do plano.
+ */
+async function excluirCliente(tenant: string, clienteId: number): Promise<void> {
+  const deAgendamentos = "(SELECT id FROM agendamentos WHERE tenant_id = ? AND cliente_id = ?)";
+  await run(`DELETE FROM lembretes_fila WHERE tenant_id = ? AND agendamento_id IN ${deAgendamentos}`, [tenant, tenant, clienteId]);
+  await run(`DELETE FROM agendamento_produtos WHERE tenant_id = ? AND agendamento_id IN ${deAgendamentos}`, [tenant, tenant, clienteId]);
+  await run("DELETE FROM mensagem_envios WHERE tenant_id = ? AND cliente_id = ?", [tenant, clienteId]);
+  await run("DELETE FROM pacotes_clientes WHERE tenant_id = ? AND cliente_id = ?", [tenant, clienteId]);
+  await run("DELETE FROM agendamentos WHERE tenant_id = ? AND cliente_id = ?", [tenant, clienteId]);
+  await run("DELETE FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant]);
+}
+
+/**
+ * Todos os dados de UMA cliente desta clínica num JSON para baixar:
+ * cadastro e anamnese (com o consentimento), agendamentos (com o termo de
+ * cada um), produtos, pacotes, mensagens e lembretes. É o que a dona
+ * entrega quando a titular pede acesso ou portabilidade.
+ */
+ownerRoutes.get("/api/owner/clientes/:id/exportar", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const clienteId = Number(c.req.param("id"));
+  const cliente = await get<{ id: number }>("SELECT * FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant]);
+  if (!cliente) return c.json({ error: "Cliente não encontrada." }, 404);
+  const agendamentos = await query(
+    `SELECT b.*, s.name as procedimento_name, st.name as profissional_name
+     FROM agendamentos b
+     LEFT JOIN procedimentos s ON s.id = b.procedimento_id AND s.tenant_id = b.tenant_id
+     LEFT JOIN profissionais st ON st.id = b.profissional_id AND st.tenant_id = b.tenant_id
+     WHERE b.tenant_id = ? AND b.cliente_id = ? ORDER BY b.scheduled_date, b.start_time`,
+    [tenant, clienteId],
+  );
+  const produtos = await query(
+    `SELECT ap.*, p.name as produto_name FROM agendamento_produtos ap
+     JOIN agendamentos a ON a.id = ap.agendamento_id AND a.tenant_id = ap.tenant_id
+     LEFT JOIN produtos p ON p.id = ap.produto_id AND p.tenant_id = ap.tenant_id
+     WHERE ap.tenant_id = ? AND a.cliente_id = ? ORDER BY ap.id`,
+    [tenant, clienteId],
+  );
+  const pacotes = await query(
+    `SELECT pa.*, p.nome as pacote_nome FROM pacotes_clientes pa
+     LEFT JOIN pacotes p ON p.id = pa.pacote_id AND p.tenant_id = pa.tenant_id
+     WHERE pa.tenant_id = ? AND pa.cliente_id = ? ORDER BY pa.comprado_em, pa.id`,
+    [tenant, clienteId],
+  );
+  const mensagens = await query(
+    `SELECT e.id, e.status, e.enviado_em, e.created_at, m.titulo, m.mensagem
+     FROM mensagem_envios e
+     LEFT JOIN mensagens_agendadas m ON m.id = e.mensagem_id AND m.tenant_id = e.tenant_id
+     WHERE e.tenant_id = ? AND e.cliente_id = ? ORDER BY e.id`,
+    [tenant, clienteId],
+  );
+  const lembretes = await query(
+    `SELECT f.* FROM lembretes_fila f
+     JOIN agendamentos a ON a.id = f.agendamento_id AND a.tenant_id = f.tenant_id
+     WHERE f.tenant_id = ? AND a.cliente_id = ? ORDER BY f.id`,
+    [tenant, clienteId],
+  );
+  const settings = await getSettings(tenant);
+  const dados = {
+    exportado_em: new Date().toISOString(),
+    controladora: await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined),
+    operadora: "facin.app",
+    cliente,
+    agendamentos,
+    produtos,
+    pacotes,
+    mensagens,
+    lembretes,
+  };
+  return new Response(JSON.stringify(dados, null, 2), {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": `attachment; filename="cliente-${cliente.id}.json"`,
+      "cache-control": "no-store",
+    },
+  });
 });
