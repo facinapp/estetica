@@ -126,7 +126,7 @@ test("fluxo: público do tenant lista só itens dele; confirmação valida tenan
     }),
   });
   assert.equal(ok.res.status, 201, JSON.stringify(ok.body));
-  assert.equal(ok.body.identifier, "AGD-1");
+  assert.match(ok.body.identifier, /^AGD-1-[2-9A-HJ-NP-Z]{6}$/);
 
   // Cancelamento público
   const cancel = await req(`/api/public/agendamentos/${ok.body.identifier}/cancelar?tenant=${tenantA}`, {
@@ -137,7 +137,7 @@ test("fluxo: público do tenant lista só itens dele; confirmação valida tenan
 
   // Painel do dono A vê o cancelado; dono B não vê.
   const listaA = await req("/api/owner/agendamentos", undefined, auth(a.body.token, tenantA));
-  assert.ok(listaA.body.agendamentos.some((x: any) => x.identifier === "AGD-1" && x.status === "cancelado"));
+  assert.ok(listaA.body.agendamentos.some((x: any) => x.identifier === ok.body.identifier && x.status === "cancelado"));
   const listaB = await req("/api/owner/agendamentos", undefined, auth(b.body.token, tenantB));
   assert.equal(listaB.body.agendamentos.length, 0);
 });

@@ -20,7 +20,18 @@ CREATE TABLE IF NOT EXISTS tenants (
   tenant_id TEXT PRIMARY KEY,
   nome TEXT NOT NULL DEFAULT '',
   whatsapp TEXT NOT NULL DEFAULT '',
+  -- Troca de endereço: uma vez só, antes do plano pago.
+  slug_trocado_em TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
+);
+-- Toda clínica tem linha aqui; a migração 006 cria a das clínicas antigas
+-- que só tinham `owner_auth`. Endereço é "em uso" se QUALQUER tabela tem
+-- linha para ele (routes/auth.ts, slugEmUso).
+-- Endereços antigos depois de uma troca: nunca voltam a ficar livres.
+CREATE TABLE IF NOT EXISTS tenant_slugs_antigos (
+  slug TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT '',
+  trocado_em TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS tenant_contas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,6 +63,10 @@ CREATE TABLE IF NOT EXISTS configuracoes (
   retorno_dias INTEGER NOT NULL DEFAULT 30,
   sinal_tipo TEXT NOT NULL DEFAULT 'nenhum',
   sinal_valor REAL NOT NULL DEFAULT 0,
+  -- Pix da própria clínica (sem chave, a agenda não mostra Pix).
+  pix_chave TEXT NOT NULL DEFAULT '',
+  pix_nome TEXT NOT NULL DEFAULT '',
+  pix_cidade TEXT NOT NULL DEFAULT '',
   updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_configuracoes_tenant ON configuracoes(tenant_id);
@@ -108,6 +123,13 @@ CREATE TABLE IF NOT EXISTS clientes (
   anamnese_gestacao TEXT NOT NULL DEFAULT '',
   anamnese_procedimento_anterior TEXT NOT NULL DEFAULT '',
   anamnese_observacoes TEXT NOT NULL DEFAULT '',
+  -- Consentimento da própria cliente para o tratamento dos dados de saúde
+  -- (LGPD art. 11): data/hora, versão do termo e origem ('agenda' quando
+  -- ela marcou o termo ao agendar pela primeira vez, 'painel' quando a dona
+  -- registra o consentimento dado na clínica). Nunca preenchido sozinho.
+  consentimento_em TEXT NOT NULL DEFAULT '',
+  consentimento_versao TEXT NOT NULL DEFAULT '',
+  consentimento_origem TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -165,6 +187,12 @@ CREATE TABLE IF NOT EXISTS agendamentos (
   observacoes TEXT NOT NULL DEFAULT '',
   produtos_usados TEXT NOT NULL DEFAULT '',
   termo_aceito INTEGER NOT NULL DEFAULT 0,
+  -- Termo marcado por quem agendou na agenda pública: data/hora e versão.
+  -- Vazio quando o agendamento veio do painel.
+  termo_aceito_em TEXT NOT NULL DEFAULT '',
+  termo_versao TEXT NOT NULL DEFAULT '',
+  -- Pacote de onde saiu o crédito (0 = avulso), para devolver no mesmo.
+  pacote_cliente_id INTEGER NOT NULL DEFAULT 0,
   total REAL NOT NULL DEFAULT 0,
   forma_pagamento TEXT DEFAULT '',
   comissao_valor REAL NOT NULL DEFAULT 0,
@@ -253,4 +281,11 @@ CREATE TABLE IF NOT EXISTS uso_mensal (
   teto_atingido_em TEXT NOT NULL DEFAULT '',
   updated_at TEXT DEFAULT (datetime('now')),
   PRIMARY KEY (tenant_id, mes, metrica)
+);
+-- Limite de tentativas de login e cadastro (core/limite.ts).
+CREATE TABLE IF NOT EXISTS tentativas_login (
+  chave TEXT PRIMARY KEY,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  janela_inicio INTEGER NOT NULL DEFAULT 0,
+  bloqueado_ate INTEGER NOT NULL DEFAULT 0
 );

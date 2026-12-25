@@ -1,6 +1,6 @@
 /** Tela Acessos: quem entra no painel. Grátis tem 1 acesso; o pago abre acessos extras. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, getTenant, setToken } from "../api";
 import type { ScreenId } from "../lib/format";
 import { dataBR, recarregarPlano } from "../lib/plano";
 import { RecursoPlanoPago } from "./plano-ui";
@@ -14,7 +14,7 @@ type Equipe = {
   plano: "gratis" | "pago";
 };
 
-const VAZIO = { nome: "", email: "", senha: "" };
+const VAZIO = { nome: "", email: "", senha: "", senha_dona: "" };
 
 export function AcessosView(props: { onIr: (tela: ScreenId) => void }) {
   const [equipe, setEquipe] = useState<Equipe | null>(null);
@@ -58,9 +58,12 @@ export function AcessosView(props: { onIr: (tela: ScreenId) => void }) {
     setErro("");
     setOk("");
     try {
-      await api("DELETE", `/api/owner/equipe/${id}`);
+      // Quem saiu perde a sessão na hora: o servidor troca o segredo da
+      // clínica e devolve um token novo só para quem removeu.
+      const r = await api<{ token?: string }>("DELETE", `/api/owner/equipe/${id}`);
+      if (r.token) setToken(r.token, getTenant() ?? undefined);
       setRemovendo(null);
-      setOk("Acesso removido.");
+      setOk("Acesso removido. Quem saiu já não entra mais; os outros acessos entram de novo com a senha. O PIN do painel foi apagado: crie outro em Ajustes.");
       await carregar();
       recarregarPlano();
     } catch (e) {
@@ -97,8 +100,11 @@ export function AcessosView(props: { onIr: (tela: ScreenId) => void }) {
           <label class="label" style={{ marginTop: 12 }}>Senha inicial</label>
           <input class="field" type="password" autocomplete="new-password" value={form.senha} onInput={(e) => setForm({ ...form, senha: (e.target as HTMLInputElement).value })} />
           <p class="item-meta">Pelo menos 6 caracteres. Combine a senha pessoalmente.</p>
+          <label class="label" style={{ marginTop: 12 }}>Sua senha (dona da clínica)</label>
+          <input class="field" type="password" autocomplete="current-password" value={form.senha_dona} onInput={(e) => setForm({ ...form, senha_dona: (e.target as HTMLInputElement).value })} />
+          <p class="item-meta">Só a dona cria acessos.</p>
           <RowActions>
-            <TouchButton variant="primary" style={{ flex: 1 }} disabled={salvando || !form.nome || !form.email || form.senha.length < 6} onClick={adicionar}>
+            <TouchButton variant="primary" style={{ flex: 1 }} disabled={salvando || !form.nome || !form.email || form.senha.length < 6 || !form.senha_dona} onClick={adicionar}>
               {salvando ? "Salvando..." : "Criar acesso"}
             </TouchButton>
             <TouchButton style={{ flex: 1 }} onClick={() => setCriando(false)}>Cancelar</TouchButton>

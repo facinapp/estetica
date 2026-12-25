@@ -95,6 +95,9 @@ export interface Cliente {
   anamnese_gestacao?: string;
   anamnese_procedimento_anterior?: string;
   anamnese_observacoes?: string;
+  /** Consentimento da cliente para dados de saúde (vazio = não registrado). */
+  consentimento_em?: string;
+  consentimento_origem?: string;
 }
 
 export interface Pacote {

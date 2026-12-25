@@ -1,4 +1,4 @@
-/** Configurações da clínica — horários, antecedência, lembretes e sinal. */
+/** Configurações da clínica — horários, antecedência, lembretes, sinal e Pix. */
 import { useEffect, useState } from "preact/hooks";
 import { api, getTenant, setToken, getToken } from "../api";
 import { Banner, Card, ErrorState, ScreenHeader, SkeletonList, TouchButton } from "./ui";
@@ -20,6 +20,9 @@ interface Settings {
   retorno_dias: number;
   sinal_tipo: string;
   sinal_valor: number;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
@@ -232,9 +235,104 @@ export function SettingsView() {
         )}
       </Card>
 
+      <h2 class="section-title">Pix da clínica</h2>
+      <Card style={{ marginBottom: 16 }}>
+        <p class="item-meta" style={{ marginTop: 0 }}>O sinal cai nesta chave. Sem chave, a agenda não mostra Pix.</p>
+        <label class="label" htmlFor="cfg-pix-chave">Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)</label>
+        <input
+          id="cfg-pix-chave" class="field" autoComplete="off" maxLength={77}
+          value={settings.pix_chave ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_chave: (e.target as HTMLInputElement).value })}
+        />
+        <div style={{ marginTop: 12 }}>
+          <label class="label" htmlFor="cfg-pix-nome">Nome de quem recebe</label>
+          <input
+            id="cfg-pix-nome" class="field" maxLength={25}
+            value={settings.pix_nome ?? ""}
+            onInput={(e) => setSettings({ ...settings, pix_nome: (e.target as HTMLInputElement).value })}
+          />
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <label class="label" htmlFor="cfg-pix-cidade">Cidade</label>
+          <input
+            id="cfg-pix-cidade" class="field" maxLength={15}
+            value={settings.pix_cidade ?? ""}
+            onInput={(e) => setSettings({ ...settings, pix_cidade: (e.target as HTMLInputElement).value })}
+          />
+        </div>
+      </Card>
+
       <TouchButton variant="primary" disabled={salvando} onClick={salvar}>
         {salvando ? "Salvando..." : "Salvar configurações"}
       </TouchButton>
+
+      <PinDaClinica />
+    </div>
+  );
+}
+
+/**
+ * Criar ou trocar o PIN do painel: PIN novo de 6 a 8 dígitos e a senha da
+ * conta da dona (clínica sem conta: o PIN atual). Os outros acessos saem e
+ * entram de novo; quem trocou continua logada com o token novo.
+ */
+function PinDaClinica() {
+  const [pinNovo, setPinNovo] = useState("");
+  const [senha, setSenha] = useState("");
+  const [pinAtual, setPinAtual] = useState("");
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  async function trocar() {
+    setErro("");
+    setOk("");
+    setSalvando(true);
+    try {
+      const r = await api<{ token?: string }>("POST", "/api/owner/pin", { pin_novo: pinNovo, senha, pin_atual: pinAtual });
+      if (r.token) setToken(r.token, getTenant() ?? undefined);
+      setPinNovo(""); setSenha(""); setPinAtual("");
+      setOk("PIN salvo. Os outros acessos entram de novo.");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  const so = (v: string) => v.replace(/\D/g, "").slice(0, 8);
+  return (
+    <div style={{ marginTop: 24 }}>
+      <h2 class="section-title">PIN do painel</h2>
+      <Card style={{ marginBottom: 16 }}>
+        {erro && <Banner kind="error">{erro}</Banner>}
+        {ok && <Banner kind="ok">{ok}</Banner>}
+        <p class="item-meta" style={{ marginTop: 0 }}>
+          Crie ou troque o PIN de entrada rápida. Só a dona: pede a senha da conta dela.
+        </p>
+        <label class="label" htmlFor="cfg-pin-novo">PIN novo (6 a 8 dígitos)</label>
+        <input
+          id="cfg-pin-novo" class="field" type="password" inputMode="numeric" autoComplete="new-password" maxLength={8}
+          value={pinNovo} onInput={(e) => setPinNovo(so((e.target as HTMLInputElement).value))}
+        />
+        <div style={{ marginTop: 12 }}>
+          <label class="label" htmlFor="cfg-pin-senha">Senha da conta da dona</label>
+          <input
+            id="cfg-pin-senha" class="field" type="password" autoComplete="current-password"
+            value={senha} onInput={(e) => setSenha((e.target as HTMLInputElement).value)}
+          />
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <label class="label" htmlFor="cfg-pin-atual">Ou o PIN atual (clínica sem conta)</label>
+          <input
+            id="cfg-pin-atual" class="field" type="password" inputMode="numeric" autoComplete="off" maxLength={8}
+            value={pinAtual} onInput={(e) => setPinAtual(so((e.target as HTMLInputElement).value))}
+          />
+        </div>
+        <TouchButton variant="primary" style={{ marginTop: 12 }} disabled={salvando || pinNovo.length < 6 || (!senha && !pinAtual)} onClick={trocar}>
+          {salvando ? "Salvando..." : "Salvar PIN"}
+        </TouchButton>
+      </Card>
     </div>
   );
 }

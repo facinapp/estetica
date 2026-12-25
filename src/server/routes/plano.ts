@@ -9,7 +9,9 @@ import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { isValidDateBR } from "../../shared/format.ts";
-import { hashPin } from "../lib/owner-crypto.ts";
+import { hashPin, generateJwtSecret, signOwnerToken } from "../core/cripto.ts";
+import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
+import { confirmarDona, contaDaDona } from "../lib/auth.ts";
 import { PLANO_CONFIG } from "../lib/plano-config.ts";
 import {
   diaReferencia, estadoDoPlano, exigirRecurso, getPlano, limiteUsuarios, respostaRecursoBloqueado,
@@ -203,7 +205,7 @@ planoRoutes.get("/api/owner/equipe", async (c) => {
 
 planoRoutes.post("/api/owner/equipe", async (c) => {
   const tenant = tenantId(c);
-  const body = await c.req.json().catch(() => null) as { nome?: string; email?: string; senha?: string } | null;
+  const body = await c.req.json().catch(() => null) as { nome?: string; email?: string; senha?: string; senha_dona?: string; pin_atual?: string } | null;
   const nome = String(body?.nome ?? "").trim();
   const email = String(body?.email ?? "").trim().toLowerCase();
   const senha = String(body?.senha ?? "");
@@ -219,6 +221,14 @@ planoRoutes.post("/api/owner/equipe", async (c) => {
   if (nome.length < 2) return c.json({ error: "Informe o nome de quem vai entrar." }, 400);
   if (!EMAIL_RE.test(email)) return c.json({ error: "E-mail inválido." }, 400);
   if (senha.length < 6) return c.json({ error: "A senha precisa de pelo menos 6 caracteres." }, 400);
+  // Só a dona cria acesso: um token roubado (ou de alguém da equipe) não
+  // abre uma porta permanente para outra pessoa sem a senha dela.
+  const chaveConta = `pin:${tenant}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const dona = await confirmarDona(tenant, { senha: body?.senha_dona, pinAtual: body?.pin_atual });
+  if (!dona.ok) return c.json({ error: dona.error, codigo: "senha_dona" }, dona.status ?? 403);
+  await limparTentativas(chaveConta);
   const dupe = await get<{ id: number }>("SELECT id FROM tenant_contas WHERE email = ?", [email]);
   if (dupe) return c.json({ error: "Este e-mail já tem acesso ao facin." }, 409);
   const res = await run(
@@ -233,8 +243,20 @@ planoRoutes.delete("/api/owner/equipe/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const conta = await get<{ id: number }>("SELECT id FROM tenant_contas WHERE id = ? AND tenant_id = ?", [id, tenant]);
   if (!conta) return c.json({ error: "Acesso não encontrado." }, 404);
+  // A conta da dona (a do cadastro) não sai pelo painel: um acesso da
+  // equipe não tira a dona da própria clínica.
+  if ((await contaDaDona(tenant))?.id === conta.id) {
+    return c.json({ error: "A conta da dona não pode ser removida por aqui. Fale com o suporte." }, 403);
+  }
   const total = await get<{ n: number }>("SELECT COUNT(*) as n FROM tenant_contas WHERE tenant_id = ?", [tenant]);
   if (Number(total?.n ?? 0) <= 1) return c.json({ error: "A clínica precisa de pelo menos um acesso." }, 400);
   await run("DELETE FROM tenant_contas WHERE id = ? AND tenant_id = ?", [id, tenant]);
-  return c.json({ ok: true });
+  // Todos os acessos assinam com o mesmo segredo da clínica: troca o
+  // segredo para o token de quem saiu parar de valer na hora, e devolve um
+  // token novo para quem removeu. Os outros acessos entram de novo.
+  // O PIN da clínica também sai: quem saiu podia conhecê-lo. A dona cria
+  // outro em Ajustes, com a senha dela.
+  const segredo = generateJwtSecret();
+  await run("UPDATE owner_auth SET jwt_secret = ?, pin_hash = '', updated_at = datetime('now') WHERE tenant_id = ?", [segredo, tenant]);
+  return c.json({ ok: true, token: await signOwnerToken(segredo, tenant, 24 * 60 * 60) });
 });
