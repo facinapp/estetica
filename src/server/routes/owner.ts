@@ -10,10 +10,7 @@ import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
-import {
-  LIMITE_CONTA, LIMITE_IP, ipDoPedido, segundosBloqueado, registrarTentativa,
-  limparTentativas, mensagemBloqueio,
-} from "../core/limite.ts";
+import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import {
@@ -68,16 +65,16 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const chaves = [`pin:${tenant}`, `ip:${ipDoPedido(c)}`];
-  const espera = await segundosBloqueado(chaves);
+  // Clínica sem PIN: 401 sem gravar tentativa (um ?tenant= inventado não
+  // cria linha em tentativas_login). /api/owner/status já diz quem tem PIN.
+  if (!(await ownerHasPin(c, tenant))) return c.json({ error: "Nenhum PIN criado para esta clínica." }, 401);
+  // Conta a tentativa ANTES de conferir: rajada em paralelo não passa do limite.
+  const chaveConta = `pin:${tenant}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
-  if (!result.ok) {
-    await registrarTentativa(chaves[0], LIMITE_CONTA);
-    await registrarTentativa(chaves[1], LIMITE_IP);
-    return c.json({ error: result.error }, 401);
-  }
-  await limparTentativas(chaves[0]);
+  if (!result.ok) return c.json({ error: result.error }, 401);
+  await limparTentativas(chaveConta);
   return c.json({ ok: true, token: result.token, tenant });
 });
 

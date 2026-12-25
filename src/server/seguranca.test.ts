@@ -341,9 +341,10 @@ test("endereço: troca uma vez só, leva tudo junto, e não troca no plano pago"
   });
   assert.equal(r.status, 201);
   sqlite.prepare("INSERT INTO uso_mensal (tenant_id, mes, metrica, total) VALUES (?, '2026-12', 'atendimentos', 3)").run(loja.tenant);
-  // Linhas soltas do endereço novo (ex.: visita à vitrine com ?tenant=) não quebram a troca.
+  // Linha solta do endereço novo (uso do mês sem dona) não quebra a troca:
+  // é a única que pode ser apagada.
   sqlite.prepare("INSERT INTO uso_mensal (tenant_id, mes, metrica, total) VALUES ('endereco-novo', '2026-12', 'atendimentos', 99)").run();
-  sqlite.prepare("INSERT INTO configuracoes (tenant_id, nome) VALUES ('endereco-novo', 'Fantasma')").run();
+  sqlite.prepare("INSERT INTO tenant_plano (tenant_id, plano) VALUES ('endereco-novo', 'gratis')").run();
 
   const semToken = await req("POST", "/api/auth/slug", { slug: "endereco-novo" }, { "x-facin-tenant": loja.tenant });
   assert.equal(semToken.status, 401);
@@ -374,4 +375,109 @@ test("endereço: troca uma vez só, leva tudo junto, e não troca no plano pago"
     authorization: `Bearer ${await signOwnerToken("segredo-piloto-de-teste", "default")}`,
   });
   assert.equal(piloto.status, 403);
+});
+
+/** Clínica do piloto antigo: PIN e dados, sem linha em `tenants`. */
+async function clinicaOrfa(sqlite: ReturnType<typeof setup>["sqlite"], slug: string) {
+  const { hashPin } = await import("./core/cripto.ts");
+  sqlite.prepare("INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)").run(slug, await hashPin("7531"), `segredo-orfa-${slug}`);
+  sqlite.prepare("INSERT INTO clientes (tenant_id, name, phone, anamnese_alergias) VALUES (?, 'Cliente Antiga', '81977776666', 'dipirona')").run(slug);
+  sqlite.prepare("INSERT INTO agendamentos (tenant_id, identifier, cliente_id, scheduled_date, start_time, observacoes) VALUES (?, 'AGD-1', 1, '2026-01-10', '09:00', 'gestante')").run(slug);
+  sqlite.prepare("INSERT INTO configuracoes (tenant_id, nome) VALUES (?, 'Clínica Antiga')").run(slug);
+}
+
+function contagem(sqlite: ReturnType<typeof setup>["sqlite"], slug: string) {
+  const n = (t: string) => (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE tenant_id = ?`).get(slug) as { n: number }).n;
+  return { owner_auth: n("owner_auth"), clientes: n("clientes"), agendamentos: n("agendamentos"), configuracoes: n("configuracoes") };
+}
+
+test("endereço (B1): trocar para o endereço de uma clínica antiga sem linha em tenants dá 409 e não apaga nada", async () => {
+  const { req, sqlite } = setup();
+  await clinicaOrfa(sqlite, "bela-pele");
+  const antes = contagem(sqlite, "bela-pele");
+  const atacante = await criarClinica(req, "Clínica Atacante");
+  const troca = await req("POST", "/api/auth/slug", { slug: "bela-pele" }, atacante.auth);
+  assert.equal(troca.status, 409, JSON.stringify(troca.body));
+  assert.deepEqual(contagem(sqlite, "bela-pele"), antes);
+  const secret = sqlite.prepare("SELECT jwt_secret FROM owner_auth WHERE tenant_id = 'bela-pele'").get() as { jwt_secret: string };
+  assert.equal(secret.jwt_secret, "segredo-orfa-bela-pele");
+  // A dona antiga continua entrando com o PIN dela.
+  const login = await req("POST", "/api/owner/login?tenant=bela-pele", { pin: "7531" });
+  assert.equal(login.status, 200, JSON.stringify(login.body));
+  // Endereço com linha só em configurações (ou com plano pago) também é de alguém.
+  sqlite.prepare("INSERT INTO configuracoes (tenant_id, nome) VALUES ('so-config', 'X')").run();
+  assert.equal((await req("POST", "/api/auth/slug", { slug: "so-config" }, atacante.auth)).status, 409);
+  sqlite.prepare("INSERT INTO tenant_plano (tenant_id, plano) VALUES ('so-pago', 'pago')").run();
+  assert.equal((await req("POST", "/api/auth/slug", { slug: "so-pago" }, atacante.auth)).status, 409);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM tenant_plano WHERE tenant_id = 'so-pago'").get() as { n: number }).n, 1);
+});
+
+test("endereço (B1): cadastro com o nome de uma clínica antiga nunca recebe o endereço nem o segredo dela", async () => {
+  const { req, sqlite } = setup();
+  await clinicaOrfa(sqlite, "bela-pele");
+  const antes = contagem(sqlite, "bela-pele");
+  const r = await req("POST", "/api/auth/cadastro", { email: "nova@x.com", senha: "senha123", nome_clinica: "Bela Pele" }, { "cf-connecting-ip": "198.51.100.200" });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.notEqual(r.body.tenant, "bela-pele");
+  assert.deepEqual(contagem(sqlite, "bela-pele"), antes);
+  // O token novo não abre a clínica antiga.
+  const cruzado = await req("GET", "/api/owner/clientes", undefined, { authorization: `Bearer ${r.body.token}`, "x-facin-tenant": "bela-pele" });
+  assert.equal(cruzado.status, 401);
+});
+
+test("endereço (M3): o endereço antigo não volta a ficar livre depois da troca", async () => {
+  const { req } = setup();
+  const loja = await criarClinica(req, "Bela Face");
+  assert.equal(loja.tenant, "bela-face");
+  const troca = await req("POST", "/api/auth/slug", { slug: "bela-face-nova" }, loja.auth);
+  assert.equal(troca.status, 200, JSON.stringify(troca.body));
+  const nova = await criarClinica(req, "Bela Face");
+  assert.notEqual(nova.tenant, "bela-face");
+  const outra = await criarClinica(req, "Outra Face");
+  assert.equal((await req("POST", "/api/auth/slug", { slug: "bela-face" }, outra.auth)).status, 409);
+});
+
+test("limite: 30 PINs errados em paralelo, no máximo 5 passam do limite; cadastros com e-mail repetido também param (M5)", async () => {
+  const { req } = setup();
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
+    req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": `203.0.113.${100 + i}` })));
+  const naoBarrados = respostas.filter((r) => r.status !== 429).length;
+  assert.ok(naoBarrados <= 5, `${naoBarrados} tentativas passaram do limite`);
+  // M5: "e-mail já tem conta" também conta como tentativa de cadastro.
+  const loja = await criarClinica(req, "Clínica Repetida");
+  const repetidos = [];
+  for (let i = 0; i < 8; i++) {
+    repetidos.push((await req("POST", "/api/auth/cadastro", { email: loja.email, senha: "senha123", nome_clinica: "Clínica X" }, { "cf-connecting-ip": "203.0.113.77" })).status);
+  }
+  assert.deepEqual(repetidos.slice(0, 5), [409, 409, 409, 409, 409]);
+  assert.equal(repetidos[7], 429);
+});
+
+test("google: e-mail cadastrado com senha por outra pessoa não entra nem é ligado pelo Google", async (t) => {
+  const original = globalThis.fetch;
+  const CLIENT = "cliente.apps.googleusercontent.com";
+  let sub = "google-sub-da-vitima";
+  let email = "vitima@gmail.com";
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    aud: CLIENT, iss: "accounts.google.com", email_verified: "true",
+    exp: String(Math.floor(Date.now() / 1000) + 600), email, sub, name: "Vítima",
+  }), { status: 200 })) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const { req, sqlite } = setup({ GOOGLE_CLIENT_ID: CLIENT });
+  // A atacante cadastra antes o e-mail da vítima, com a senha dela (atacante).
+  const pre = await req("POST", "/api/auth/cadastro", { email, senha: "senha-atacante", nome_clinica: "Armadilha" }, { "cf-connecting-ip": "198.51.100.90" });
+  assert.equal(pre.status, 201);
+  const r = await req("POST", "/api/auth/google", { id_token: "token-valido" });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.token, undefined);
+  const conta = sqlite.prepare("SELECT google_sub FROM tenant_contas WHERE email = ?").get(email) as { google_sub: string };
+  assert.equal(conta.google_sub, "");
+  // Conta nova pelo Google, depois entra de novo pelo mesmo google_sub.
+  email = "nova@gmail.com"; sub = "google-sub-nova";
+  const nova = await req("POST", "/api/auth/google", { id_token: "token-valido", nome_clinica: "Clínica Google" });
+  assert.equal(nova.status, 201, JSON.stringify(nova.body));
+  const denovo = await req("POST", "/api/auth/google", { id_token: "token-valido" });
+  assert.equal(denovo.status, 200);
+  assert.equal(denovo.body.tenant, nova.body.tenant);
 });
