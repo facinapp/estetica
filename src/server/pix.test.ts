@@ -7,7 +7,7 @@ test("pix: CRC16-CCITT conhecido e payload válido", () => {
   const payload = buildPixPayload({
     chave: "dona@clinica.com", nome: "Estetica Piloto", cidade: "Recife", valor: 120,
   });
-  assert.ok(payload.startsWith("000202"));
+  assert.ok(payload.startsWith("000201"));
   assert.ok(payload.includes("br.gov.bcb.pix"));
   assert.ok(payload.includes("dona@clinica.com"));
   assert.ok(validatePixPayload(payload));
