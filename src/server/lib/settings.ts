@@ -117,7 +117,12 @@ export async function getSettings(tenant: string): Promise<Settings> {
             pix_chave, pix_nome, pix_cidade
      FROM configuracoes WHERE tenant_id = ?`,
     [tenant],
-  ).catch(() => null);
+  ).catch((err: Error) => {
+    // Sem a migração 006 (colunas pix_*), falhar alto: devolver o padrão
+    // apagaria em silêncio horários e sinal de todas as clínicas (M4).
+    console.error("configuracoes: leitura falhou (migração 006 aplicada?)", err.message);
+    throw err;
+  });
   const tenantNome = await get<{ nome: string; whatsapp: string }>(
     "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?",
     [tenant],

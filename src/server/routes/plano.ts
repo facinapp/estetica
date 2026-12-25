@@ -9,7 +9,7 @@ import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { isValidDateBR } from "../../shared/format.ts";
-import { hashPin } from "../core/cripto.ts";
+import { hashPin, generateJwtSecret, signOwnerToken } from "../core/cripto.ts";
 import { PLANO_CONFIG } from "../lib/plano-config.ts";
 import {
   diaReferencia, estadoDoPlano, exigirRecurso, getPlano, limiteUsuarios, respostaRecursoBloqueado,
@@ -236,5 +236,10 @@ planoRoutes.delete("/api/owner/equipe/:id", async (c) => {
   const total = await get<{ n: number }>("SELECT COUNT(*) as n FROM tenant_contas WHERE tenant_id = ?", [tenant]);
   if (Number(total?.n ?? 0) <= 1) return c.json({ error: "A clínica precisa de pelo menos um acesso." }, 400);
   await run("DELETE FROM tenant_contas WHERE id = ? AND tenant_id = ?", [id, tenant]);
-  return c.json({ ok: true });
+  // Todos os acessos assinam com o mesmo segredo da clínica: troca o
+  // segredo para o token de quem saiu parar de valer na hora, e devolve um
+  // token novo para quem removeu. Os outros acessos entram de novo.
+  const segredo = generateJwtSecret();
+  await run("UPDATE owner_auth SET jwt_secret = ?, updated_at = datetime('now') WHERE tenant_id = ?", [segredo, tenant]);
+  return c.json({ ok: true, token: await signOwnerToken(segredo, tenant, 24 * 60 * 60) });
 });

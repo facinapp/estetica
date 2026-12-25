@@ -680,3 +680,33 @@ test("privacidade: diz quem é controladora e operadora, a base legal e o contat
   assert.match(html, /thelinkpays/i);
   assert.ok(!/em até 30 dias/.test(html), "promete prazo de exclusão que o sistema não controla");
 });
+
+test("equipe: quem é removido perde a sessão na hora; quem removeu recebe token novo", async () => {
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: SUPORTE });
+  const loja = await criarClinica(req, "Clínica Equipe");
+  await req("PUT", `/api/suporte/plano/${loja.tenant}`, { plano: "pago", ativado_por: "suporte", usuarios_extra: 1 }, { authorization: `Bearer ${SUPORTE}` });
+  const add = await req("POST", "/api/owner/equipe", { nome: "Recepção", email: "recepcao@x.com", senha: "senha123" }, loja.auth);
+  assert.equal(add.status, 201, JSON.stringify(add.body));
+  const login = await req("POST", "/api/auth/login", { email: "recepcao@x.com", senha: "senha123" });
+  assert.equal(login.status, 200);
+  const recepcao = { authorization: `Bearer ${login.body.token}`, "x-facin-tenant": loja.tenant };
+  assert.equal((await req("GET", "/api/owner/clientes", undefined, recepcao)).status, 200);
+  const del = await req("DELETE", `/api/owner/equipe/${add.body.id}`, undefined, loja.auth);
+  assert.equal(del.status, 200);
+  assert.equal((await req("GET", "/api/owner/clientes", undefined, recepcao)).status, 401);
+  assert.equal((await req("GET", "/api/owner/clientes", undefined, { authorization: `Bearer ${del.body.token}`, "x-facin-tenant": loja.tenant })).status, 200);
+});
+
+test("deploy sem a migração (M4): configurações falham alto em vez de voltar ao padrão", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarClinica(req, "Clínica Sem Migração");
+  sqlite.exec("ALTER TABLE configuracoes DROP COLUMN pix_cidade");
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const r = await req("GET", `/api/public/loja?tenant=${loja.tenant}`);
+    assert.equal(r.status, 500);
+  } finally {
+    console.error = original;
+  }
+});

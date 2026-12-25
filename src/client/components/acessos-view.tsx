@@ -1,6 +1,6 @@
 /** Tela Acessos: quem entra no painel. Grátis tem 1 acesso; o pago abre acessos extras. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, getTenant, setToken } from "../api";
 import type { ScreenId } from "../lib/format";
 import { dataBR, recarregarPlano } from "../lib/plano";
 import { RecursoPlanoPago } from "./plano-ui";
@@ -58,9 +58,12 @@ export function AcessosView(props: { onIr: (tela: ScreenId) => void }) {
     setErro("");
     setOk("");
     try {
-      await api("DELETE", `/api/owner/equipe/${id}`);
+      // Quem saiu perde a sessão na hora: o servidor troca o segredo da
+      // clínica e devolve um token novo só para quem removeu.
+      const r = await api<{ token?: string }>("DELETE", `/api/owner/equipe/${id}`);
+      if (r.token) setToken(r.token, getTenant() ?? undefined);
       setRemovendo(null);
-      setOk("Acesso removido.");
+      setOk("Acesso removido. Quem saiu já não entra mais; os outros acessos entram de novo com a senha.");
       await carregar();
       recarregarPlano();
     } catch (e) {
