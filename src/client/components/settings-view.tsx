@@ -1,4 +1,4 @@
-/** Configurações da clínica — horários, antecedência, lembretes e sinal. */
+/** Configurações da clínica — horários, antecedência, lembretes, sinal e Pix. */
 import { useEffect, useState } from "preact/hooks";
 import { api, getTenant, setToken, getToken } from "../api";
 import { Banner, Card, ErrorState, ScreenHeader, SkeletonList, TouchButton } from "./ui";
@@ -20,6 +20,9 @@ interface Settings {
   retorno_dias: number;
   sinal_tipo: string;
   sinal_valor: number;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
@@ -230,6 +233,33 @@ export function SettingsView() {
             />
           </div>
         )}
+      </Card>
+
+      <h2 class="section-title">Pix da clínica</h2>
+      <Card style={{ marginBottom: 16 }}>
+        <p class="item-meta" style={{ marginTop: 0 }}>O sinal cai nesta chave. Sem chave, a agenda não mostra Pix.</p>
+        <label class="label" htmlFor="cfg-pix-chave">Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)</label>
+        <input
+          id="cfg-pix-chave" class="field" autoComplete="off" maxLength={77}
+          value={settings.pix_chave ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_chave: (e.target as HTMLInputElement).value })}
+        />
+        <div style={{ marginTop: 12 }}>
+          <label class="label" htmlFor="cfg-pix-nome">Nome de quem recebe</label>
+          <input
+            id="cfg-pix-nome" class="field" maxLength={25}
+            value={settings.pix_nome ?? ""}
+            onInput={(e) => setSettings({ ...settings, pix_nome: (e.target as HTMLInputElement).value })}
+          />
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <label class="label" htmlFor="cfg-pix-cidade">Cidade</label>
+          <input
+            id="cfg-pix-cidade" class="field" maxLength={15}
+            value={settings.pix_cidade ?? ""}
+            onInput={(e) => setSettings({ ...settings, pix_cidade: (e.target as HTMLInputElement).value })}
+          />
+        </div>
       </Card>
 
       <TouchButton variant="primary" disabled={salvando} onClick={salvar}>

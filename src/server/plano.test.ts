@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
+import { comoDono, agendamentoNoBanco } from "./test-helpers.ts";
 import { makeTestDb, ativarPlanoPagoTeste } from "./test-db.ts";
 import { bindDatabase, type Database } from "./db.ts";
 import { estadoDoPlano, mesReferencia, registrarConclusao } from "./lib/plano.ts";
@@ -24,11 +25,11 @@ function nextWeekday(): string {
 }
 
 function setup(envExtra: Record<string, unknown> = {}) {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never, ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
@@ -79,10 +80,10 @@ async function cadastrar(req: ReturnType<typeof setup>["req"], email: string, no
 }
 
 test("PLG: contador sobe só na conclusão e uma única vez por atendimento", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const criado = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(criado.res.status, 201);
-  const id = criado.body.booking.id as number;
+  const id = (await agendamentoNoBanco(db, criado.body.identifier)).id as number;
   assert.equal((await req("/api/owner/plano")).body.uso, 0, "criar não conta");
 
   await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });
@@ -102,16 +103,16 @@ test("PLG: contador sobe só na conclusão e uma única vez por atendimento", as
   assert.equal((await req("/api/owner/plano")).body.uso, 1);
 
   const outro = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ hora: "11:00" }) });
-  await req(`/api/owner/agendamentos/${outro.body.booking.id}/status`, {
+  await req(`/api/owner/agendamentos/${(await agendamentoNoBanco(db, outro.body.identifier)).id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "cancelado" }),
   });
   assert.equal((await req("/api/owner/plano")).body.uso, 1, "cancelar não conta");
 });
 
 test("PLG: atendimento não concluído nunca conta, mesmo chamando o contador", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const criado = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  assert.equal((await registrarConclusao("default", criado.body.booking.id)).contou, false);
+  assert.equal((await registrarConclusao("default", (await agendamentoNoBanco(db, criado.body.identifier)).id)).contou, false);
   assert.equal((await req("/api/owner/plano")).body.uso, 0);
 });
 
@@ -160,8 +161,8 @@ test("PLG: bater o teto abre a carência de 72h sem bloquear nada", async () => 
 test("PLG: fim da carência bloqueia só novo agendamento; o resto segue", async () => {
   const { db, req } = setup();
   const antes = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const idAntes = antes.body.booking.id as number;
-  const clienteId = antes.body.booking.cliente_id as number;
+  const idAntes = (await agendamentoNoBanco(db, antes.body.identifier)).id as number;
+  const clienteId = (await agendamentoNoBanco(db, antes.body.identifier)).cliente_id as number;
   await concluirVarios(db, "default", TETO);
   await encerrarCarencia(db, "default");
 

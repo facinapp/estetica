@@ -80,9 +80,9 @@ const BOOKING_SELECT = `
          c.anamnese_procedimento_anterior, c.anamnese_observacoes,
          s.name as procedimento_name, st.name as profissional_name
   FROM agendamentos b
-  LEFT JOIN clientes c ON c.id = b.cliente_id
-  LEFT JOIN procedimentos s ON s.id = b.procedimento_id
-  LEFT JOIN profissionais st ON st.id = b.profissional_id
+  LEFT JOIN clientes c ON c.id = b.cliente_id AND c.tenant_id = b.tenant_id
+  LEFT JOIN procedimentos s ON s.id = b.procedimento_id AND s.tenant_id = b.tenant_id
+  LEFT JOIN profissionais st ON st.id = b.profissional_id AND st.tenant_id = b.tenant_id
 `;
 
 export async function getBooking(tenant: string, id: number): Promise<BookingRow | null> {
@@ -181,7 +181,7 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
   }>(
     `SELECT b.total, b.forma_pagamento, b.profissional_id,
             COALESCE(st.name, '') as profissional_name, b.comissao_valor
-     FROM agendamentos b LEFT JOIN profissionais st ON st.id = b.profissional_id
+     FROM agendamentos b LEFT JOIN profissionais st ON st.id = b.profissional_id AND st.tenant_id = b.tenant_id
      WHERE b.tenant_id = ? AND b.scheduled_date = ? AND b.status = 'concluido'`,
     [tenant, dateISO],
   );

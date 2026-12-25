@@ -7,13 +7,14 @@
  * e não oferece horário que invada o atendimento seguinte da mesma
  * profissional. Resolve o pagamento nesta ordem: crédito de pacote válido
  * -> avulso (preço do procedimento). Sinal via Pix conforme as
- * configurações (sem FACIN_PIX_CHAVE, o agendamento segue com
- * sinal_status=isento).
+ * configurações, na chave Pix da própria clínica (sem chave, o
+ * agendamento segue com sinal_status=isento). FACIN_PIX_* do Worker só vale
+ * para o tenant piloto.
  */
 import { get, query, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR } from "../../shared/format.ts";
 import { nextBookingIdentifier } from "./identifiers.ts";
-import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts";
+import { getSettings, horarioDoDia, isFolga, pixDaLoja, nomeDaLoja, type Settings } from "./settings.ts";
 import { profissionalOcupada, endTimeFromDuration } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "../core/pix.ts";
@@ -167,7 +168,9 @@ export async function createBooking(
       [tenant, nome, (input.email ?? "").trim(), telefone],
     );
     cliente = { id: Number(res.lastInsertRowid), name: nome };
-  } else if (cliente.name !== nome) {
+  } else if (cliente.name !== nome && input.origem && input.origem !== "agendamento_publico") {
+    // Só a dona corrige o nome de uma cliente já cadastrada. Pela agenda
+    // pública, quem digita o telefone de outra pessoa não troca o nome dela.
     await run("UPDATE clientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, cliente.id, tenant]);
   }
 
@@ -181,13 +184,11 @@ export async function createBooking(
   }
 
   const sinalValor = total > 0 ? calcularSinal(settings.sinal_tipo, settings.sinal_valor, total) : 0;
-  const pixChave = typeof env.FACIN_PIX_CHAVE === "string" ? env.FACIN_PIX_CHAVE : "";
-  const pixNome = typeof env.FACIN_PIX_NOME === "string" ? env.FACIN_PIX_NOME : "";
-  const pixCidade = typeof env.FACIN_PIX_CIDADE === "string" ? env.FACIN_PIX_CIDADE : "";
+  const pix = sinalValor > 0 ? pixDaLoja(settings, tenant, env, await nomeDaLoja(tenant, settings, env)) : null;
   let sinalPix = "";
   let pixPayload = "";
-  if (sinalValor > 0 && pixChave && pixNome && pixCidade) {
-    pixPayload = buildPixPayload({ chave: pixChave, nome: pixNome, cidade: pixCidade, valor: sinalValor });
+  if (pix) {
+    pixPayload = buildPixPayload({ chave: pix.chave, nome: pix.nome, cidade: pix.cidade, valor: sinalValor });
     sinalPix = pixPayload;
   }
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";
